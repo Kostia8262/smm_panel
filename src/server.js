@@ -2078,7 +2078,10 @@ app.use((err, req, res, next) => {
 
 app.get('*', (_req, res) => res.sendFile(join(resolve(here, '../public'), 'index.html')));
 
-app.listen(PORT, () => {
+// Лише локально: снаружи панель доступна через LiteSpeed (proxy на 127.0.0.1:3210),
+// а прослушка всіх інтерфейсів лишала між інтернетом і процесом тільки ufw
+// (аудит 11.12.2026). Інша адреса — через BIND_HOST.
+app.listen(PORT, process.env.BIND_HOST || '127.0.0.1', () => {
   console.log(`Планировщик слушает http://localhost:${PORT}`);
   // Сводка по проектам: у каждого свой набор доступов, и «не настроено»
   // без имени проекта больше ничего не значит.
