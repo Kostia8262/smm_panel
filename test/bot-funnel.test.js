@@ -155,7 +155,7 @@ test('за границей и офлайн — свои реплики', () => 
   const off = run('А у вас є заняття не онлайн? Ми з Дніпра');
   assert.equal(off.replyKey, 'offline');
   const after = run('10 років', dlg({ step: STEP.askAge, tags: 'offline' }));
-  assert.equal(after.replyKey, 'age_10_13'); // офлайн неактуален с 23.12 — обычная ветка
+  assert.equal(after.replyKey, 'age_10_13'); // в офлайн не набираем с 23.12 — обычная ветка
 });
 
 test('вопрос из базы знаний — ответ и строка про возраст', () => {
