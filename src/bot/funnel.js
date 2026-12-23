@@ -155,7 +155,8 @@ const CHILD_WORDS = ['дитин', 'дитя', 'ребен', 'ребён', 'си
 const ABROAD = ['за кордоном', 'за границей', 'в польщі', 'в польше', 'у польщі', 'в німеччині', 'в германии', 'у німеччині', 'в чехії', 'в чехии', 'в іспанії', 'в испании', 'в італії', 'в италии', 'в канаді', 'в канаде', 'в англії', 'в англии', 'в австрії', 'в австрии', 'в нідерландах', 'в нидерландах', 'різниця в часі', 'разница во времени', 'в євро', 'в евро', 'європ', 'европ'];
 const OFFLINE = ['не онлайн', 'наживо', 'вживу', 'вживую', 'офлайн', 'оффлайн', 'в класі', 'в классе', 'з дніпра', 'из днепра', 'в дніпрі', 'в днепре', 'ваша адреса', 'ваш адрес', 'де ви знаходитесь', 'где вы находитесь'];
 const CERTIFICATE = ['сертифікат', 'сертификат', 'подарувати', 'подарить', 'у подарунок', 'в подарок'];
-const TWO_KIDS = ['двоє дітей', 'двое детей', 'у мене двоє', 'у меня двое', 'брат і сестра', 'брат и сестра', 'двох дітей', 'двоих детей'];
+const TWO_KIDS = ['двоє дітей', 'двое детей', 'у мене двоє', 'у меня двое', 'брат і сестра', 'брат и сестра', 'двох дітей', 'двоих детей',
+  'друга дитина', 'другу дитину', 'другої дитини', 'на другу дитину', 'второй ребенок', 'второго ребенка', 'на второго ребенка'];
 
 /** Сообщение, в котором нет ничего, кроме приветствия. */
 function isGreetingOnly(text) {
@@ -293,7 +294,10 @@ function decideReply(ctx) {
 
   /* 1. Стоп-тема перебивает всё: молчим, диалог — человеку. */
   const stop = matchStop(text, settings.stopExtra);
-  if (stop) return out({ handoff: `стоп-тема: ${stop.title} («${stop.trigger}»)`, why: 'стоп-тема' });
+  // Скидка на второго ребёнка — известное условие (решение владельца 23.12):
+  // «у мене двоє, є знижка?» отвечает бот. Остальные скидки — по-прежнему человеку.
+  const twoKidsDiscount = stop?.id === 'discount' && (parseAges(text).length >= 2 || any(text, TWO_KIDS));
+  if (stop && !twoKidsDiscount) return out({ handoff: `стоп-тема: ${stop.title} («${stop.trigger}»)`, why: 'стоп-тема' });
 
   // Клиент ответил — счётчики тишины обнуляются.
   const base = { reminders_sent: 0 };
@@ -351,10 +355,24 @@ function decideReply(ctx) {
     return out({ text: say(key), replyKey: key, handoff: 'пишет сам ребёнок — нужен контакт родителей', patch: base, why: 'пишет ребёнок' });
   }
 
-  if (ages.length >= 2 || any(text, TWO_KIDS)) {
+  /* Двое детей: скидка 10% на второго (решение владельца 23.12). Возрасты
+     известны — сразу пробное; нет — спрашиваем, и следующий ответ с возрастом
+     ведёт к пробному. */
+  const twoKidsNow = ages.length >= 2 || any(text, TWO_KIDS);
+  const twoKidsAges = tags.has('two_kids') && [STEP.start, STEP.askAge].includes(dialog.step || STEP.start) && ages.length >= 1;
+  if (twoKidsNow || twoKidsAges) {
+    const first = !tags.has('two_kids');
     tags.add('two_kids');
-    // Условия на двоих — вопрос к владельцу (оранжевая карточка в Figma).
-    return out({ handoff: 'двое детей — условия знает только администратор', patch: base, why: 'двое детей' });
+    const known = ages.length >= 2 || (!first && ages.length >= 1);
+    const key = known ? 'two_kids_trial' : first ? 'two_kids' : null;
+    const reply = key && say(key);
+    if (!reply) return out({ handoff: 'двое детей — у проекта нет реплики со скидкой', patch: base, why: 'двое детей' });
+    return out({
+      text: reply,
+      replyKey: key,
+      patch: { ...base, step: known ? STEP.trial : STEP.askAge, ...(ages.length ? { child_age: ages[0] } : {}) },
+      why: known ? 'двое детей: скидка и пробное' : 'двое детей: скидка, спросить возраст',
+    });
   }
 
   if (dialog.step === STEP.birthday) {

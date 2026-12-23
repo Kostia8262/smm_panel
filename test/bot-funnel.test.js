@@ -138,10 +138,27 @@ test('взрослый «для себе» — передача', () => {
   assert.ok(r.handoff);
 });
 
-test('двое детей без слова «знижка» — человеку (условия знает владелец)', () => {
-  const r = run('У мене двоє, 7 і 12 років');
+test('двое детей: скидка 10% — отвечает бот, вопрос о скидке не глушит (решение 23.12)', () => {
+  const a = run('У мене двоє, 7 і 12 років. Є знижка?');
+  assert.equal(a.replyKey, 'two_kids_trial');
+  assert.equal(a.handoff, null);
+  assert.equal(a.patch.step, STEP.trial);
+  const b = run('у мене двоє дітей, є знижка?');
+  assert.equal(b.replyKey, 'two_kids');
+  assert.equal(b.patch.step, STEP.askAge);
+  const c = run('7 і 12', dlg({ step: STEP.askAge, tags: 'two_kids' }));
+  assert.equal(c.replyKey, 'two_kids_trial');
+  const d = run('сину 12', dlg({ step: STEP.askAge, tags: 'two_kids' }));
+  assert.equal(d.replyKey, 'two_kids_trial');
+});
+
+test('скидка без второго ребёнка — по-прежнему стоп-тема', () => {
+  const r = run('А знижка є?');
   assert.equal(r.text, null);
-  assert.ok(r.handoff);
+  assert.match(r.handoff, /стоп-тема/);
+  const m = run('У мене двоє, як оплатити?');
+  assert.equal(m.text, null);
+  assert.match(m.handoff, /Оплата/);
 });
 
 test('русский клиент — реплики русские', () => {
