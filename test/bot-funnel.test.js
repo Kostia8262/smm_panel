@@ -270,3 +270,43 @@ test('вопрос о формате с «викладач» — отвечае�
   assert.equal(who.text, null);
   assert.match(who.handoff, /сотрудник/);
 });
+
+/* ---------------------- находки feature-qa 23.12 ---------------------- */
+
+test('6–7 лет: своя общая часть (60 минут, 1 200 / 2 400), с 8 — обычная', () => {
+  assert.match(run('дитині 7').text, /step2_common_67/);
+  assert.match(run('6 років').text, /step2_common_67/);
+  assert.doesNotMatch(run('дитині 8').text, /step2_common_67/);
+});
+
+test('распознавание: язык занятий, «чим краще займатися», канал в телеграм, «хто викладач»', () => {
+  assert.notEqual(run('Якою мовою проходять заняття?').replyKey, 'live_format');
+  assert.notEqual(run('Чим краще займатися, Python чи Roblox?').replyKey, 'compare_schools');
+  assert.notEqual(run('А у вас є канал в телеграм?').replyKey, 'call_me_ask_phone');
+  const who = run('Хто викладач на відеоуроках?');
+  assert.equal(who.text, null);
+  assert.match(who.handoff, /сотрудник/);
+});
+
+test('«якщо пропустимо» — вопрос, не наш клиент; «захворів» — клиент', () => {
+  assert.notEqual(run('Чи є записи занять, якщо пропустимо?').replyKey, 'client_ack');
+  assert.equal(run('Добрий день, ми сьогодні не зможемо, Марк захворів').replyKey, 'client_ack');
+});
+
+test('«сертифікат після курсу» — не подарочный; «подарувати сертифікат» — подарочный', () => {
+  assert.notEqual(run('Чи видаєте сертифікат після курсу?').replyKey, 'certificate');
+  assert.equal(run('Хочу подарувати племіннику навчання, є сертифікати?').replyKey, 'certificate');
+});
+
+test('сторис и пересланный пост без текста — молча человеку', () => {
+  const r = run('', dlg(), { media: ['story_mention'] });
+  assert.equal(r.text, null);
+  assert.ok(r.handoff);
+});
+
+test('телефон: «8 067 1234567» → +380…, 13 цифр без плюса — не телефон; «у меня двое детей» — русский', () => {
+  assert.equal(parsePhone('8 067 1234567'), '+380671234567');
+  assert.equal(parsePhone('1234567890123'), null);
+  assert.equal(parsePhone('+48 123 456 789 0'), '+481234567890');
+  assert.equal(dialogLang('у меня двое детей'), 'ru');
+});
