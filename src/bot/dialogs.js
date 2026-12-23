@@ -431,10 +431,14 @@ async function maybeLead(dialogId) {
   patchDialog(dialogId, { lead_status: r.status, lead_id: r.id ?? null, lead_error: r.error ?? null });
   if (r.status === 'sent') log('info', `бот: заявка из диалога #${dialogId} записана в CRM школы`);
   else log('warn', `бот: заявка из диалога #${dialogId} не записана — ${r.error}`);
-  // Lead в Meta — не ждём: заявка и ответ клиенту от Meta не зависят.
-  const ev = sendLeadEvent(d).catch(() => 'failed');
-  leadEvents.add(ev);
-  ev.finally(() => leadEvents.delete(ev));
+  // Lead в Meta — только когда заявка записалась в CRM (решение владельца
+  // 23.12). Не записалась — событие уйдёт позже, с успешной «Повторить заявку».
+  // Не ждём: ответ клиенту от Meta не зависит.
+  if (r.status === 'sent') {
+    const ev = sendLeadEvent(d).catch(() => 'failed');
+    leadEvents.add(ev);
+    ev.finally(() => leadEvents.delete(ev));
+  }
   return true;
 }
 

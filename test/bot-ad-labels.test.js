@@ -256,3 +256,25 @@ test('стоп-тема рядом с исключением всё равно �
   const ok = ask('У мене двоє дітей, 8 і 10 років. Є знижка?');
   assert.ok(ok.text);
 });
+
+test('Lead в Meta: заявка не записалась в CRM — события нет, после повтора — есть', async () => {
+  process.env.META_PIXEL_ID = '1234567890';
+  process.env.META_CAPI_TOKEN = 'tok';
+  let meta = 0;
+  capi.setFetch(async () => {
+    meta += 1;
+    return new Response('{}', { status: 200 });
+  });
+  crm.setFetch(async () => new Response('{"error":"boom"}', { status: 500 }));
+  await funnel('crmfail', 'Вітаю, доньці 9', { phone: '068 222 33 44' });
+  const d = dialogOf('crmfail');
+  assert.equal(d.lead_status, 'failed');
+  assert.equal(meta, 0);
+  assert.equal(d.capi_status, null);
+  crm.setFetch(async () => new Response('{"lead":{"id":21}}', { status: 201 }));
+  await dialogs.retryLead(d.id, projectId);
+  await dialogs.settleLeadEvents();
+  assert.equal(dialogOf('crmfail').lead_status, 'sent');
+  assert.equal(meta, 1);
+  assert.equal(dialogOf('crmfail').capi_status, 'sent');
+});
