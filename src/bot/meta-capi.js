@@ -10,7 +10,10 @@
  *   - пиксель и токен — только из окружения: `META_PIXEL_ID`, `META_CAPI_TOKEN`,
  *     `META_TEST_EVENT_CODE`. Нет токена или пикселя — модуль молча выключен
  *     (одна строка в журнал при первом вызове);
- *   - телефон — только SHA-256 цифр E.164; сырых данных в Meta не идёт;
+ *   - телефон в Meta не уходит вовсе (security-audit 23.12, С2: политика
+ *     описывает CAPI только для форм сайта после согласия на cookie). Событие
+ *     склеивается по id собеседника, который Meta сама прислала в вебхуке;
+ *     номер нужен только здесь — чтобы не слать дубль;
  *   - одна попытка на диалог (захват условным UPDATE), повтор того же
  *     телефона за 30 дней — не шлём (решение владельца 21.11: дубли не слать);
  *   - заявку никогда не валит: вызывающий не ждёт, таймаут 5 с, ошибка — в журнал.
@@ -19,7 +22,6 @@
  * сеть школы: education, school, child. У FluentFox свой пиксель.
  */
 
-import { createHash } from 'node:crypto';
 import { db, log } from '../db.js';
 import { getProject } from '../projects.js';
 
@@ -45,8 +47,6 @@ export function config(env = process.env) {
   };
 }
 
-const sha256 = (v) => createHash('sha256').update(v).digest('hex');
-
 /** Цифры E.164 без «+»; украинские 0XXXXXXXXX → 380XXXXXXXXX. Мусор — ''. */
 export function normalizePhone(raw) {
   const d = String(raw || '').replace(/\D/g, '');
@@ -67,8 +67,6 @@ export function buildEvent(dialog, { now = Date.now(), testCode = '' } = {}) {
   const userData = ig
     ? { ig_account_id: String(dialog.account_id), ig_sid: String(dialog.peer_id) }
     : { page_id: String(dialog.account_id), page_scoped_user_id: String(dialog.peer_id) };
-  const phone = normalizePhone(dialog.phone);
-  if (phone) userData.ph = [sha256(phone)];
   const event = {
     event_name: 'Lead',
     event_time: Math.floor(now / 1000),
@@ -89,7 +87,8 @@ function duplicate(dialog, now) {
   if (!phone) return false;
   const since = new Date(now - DUP_MS).toISOString();
   const rows = db
-    .prepare("SELECT phone FROM bot_dialogs WHERE id != ? AND capi_status = 'sent' AND capi_at >= ? AND phone IS NOT NULL")
+    // «sending» тоже: два диалога с одним номером разом слали два Lead (аудит 23.12, Г1).
+    .prepare("SELECT phone FROM bot_dialogs WHERE id != ? AND capi_status IN ('sent', 'sending') AND capi_at >= ? AND phone IS NOT NULL")
     .all(dialog.id, since);
   return rows.some((r) => normalizePhone(r.phone) === phone);
 }
@@ -128,15 +127,16 @@ export async function sendLeadEvent(dialog, { now = Date.now(), env = process.en
 
     const body = buildEvent(dialog, { now, testCode: cfg.testCode });
     if (!body) return finish('skipped');
-    const url = `https://graph.facebook.com/${GRAPH_VERSION}/${cfg.pixelId}/events?access_token=${encodeURIComponent(cfg.token)}`;
+    // Токен — в теле, не в адресе: адрес попадает в тексты ошибок и прокси (аудит 23.12, Г2).
+    const url = `https://graph.facebook.com/${GRAPH_VERSION}/${cfg.pixelId}/events`;
     const res = await fetchImpl(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, access_token: cfg.token }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!res.ok) {
-      // В журнал — код и сообщение Meta, но не адрес: в нём токен.
+      // В журнал — код и сообщение Meta, без тела запроса: в нём токен.
       const data = await res.json().catch(() => ({}));
       log('warn', `бот: Meta не приняла Lead по диалогу #${dialog.id} — ${res.status} ${String(data?.error?.message || '').slice(0, 160)}`);
       return finish('failed');

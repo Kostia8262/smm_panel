@@ -15,7 +15,7 @@
  * `say(key, vars)` — их правит владелец на экране «Бот → Реплики».
  */
 
-import { decide, hasPhrase, matchStop } from './match.js';
+import { decide, hasPhrase, matchStops } from './match.js';
 import { flat } from './normalize.js';
 import { DECISION } from './specs.js';
 
@@ -318,13 +318,17 @@ function decideReply(ctx) {
   }
 
   /* 1. Стоп-тема перебивает всё: молчим, диалог — человеку. */
-  const stop = matchStop(text, settings.stopExtra);
   // Скидка на второго ребёнка — известное условие (решение владельца 23.12):
   // «у мене двоє, є знижка?» отвечает бот. Остальные скидки — по-прежнему человеку.
-  const twoKidsDiscount = stop?.id === 'discount' && (parseAges(text).length >= 2 || any(text, TWO_KIDS));
   // «Це відеоуроки чи з викладачем?» — вопрос о формате, а не о сотрудниках (23.12).
-  const liveQuestion = stop?.id === 'staff' && any(text, LIVE) && !any(text, ['хто', 'кто']);
-  if (stop && !twoKidsDiscount && !liveQuestion) return out({ handoff: `стоп-тема: ${stop.title} («${stop.trigger}»)`, why: 'стоп-тема' });
+  // Исключение снимает только свою тему: любая другая стоп-тема в том же
+  // сообщении по-прежнему отдаёт диалог человеку (security-audit 23.12, С1).
+  const twoKids = parseAges(text).length >= 2 || any(text, TWO_KIDS);
+  const live = any(text, LIVE) && !any(text, ['хто', 'кто']);
+  const stop = matchStops(text, settings.stopExtra).find(
+    (s) => !(s.id === 'discount' && twoKids) && !(s.id === 'staff' && live)
+  );
+  if (stop) return out({ handoff: `стоп-тема: ${stop.title} («${stop.trigger}»)`, why: 'стоп-тема' });
 
   // Клиент ответил — счётчики тишины обнуляются.
   const base = { reminders_sent: 0 };

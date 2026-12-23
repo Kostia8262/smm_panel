@@ -146,7 +146,7 @@ test('Lead в Meta: без токена выключен, заявка всё р
   assert.equal(dialogOf('off1').capi_status, null);
 });
 
-test('Lead в Meta: тело business_messaging, телефон только хешем, токен не в журнале', async () => {
+test('Lead в Meta: тело business_messaging, телефона нет, токен в теле и не в журнале', async () => {
   process.env.META_PIXEL_ID = '1234567890';
   process.env.META_CAPI_TOKEN = 'secret-capi-token';
   process.env.META_TEST_EVENT_CODE = 'TEST1';
@@ -159,7 +159,8 @@ test('Lead в Meta: тело business_messaging, телефон только х�
   await funnel('capi1', 'Вітаю, доньці 11');
   delete process.env.META_TEST_EVENT_CODE;
   assert.equal(seen.length, 1);
-  assert.equal(seen[0].url, 'https://graph.facebook.com/v23.0/1234567890/events?access_token=secret-capi-token');
+  assert.equal(seen[0].url, 'https://graph.facebook.com/v23.0/1234567890/events');
+  assert.equal(seen[0].body.access_token, 'secret-capi-token');
   const e = seen[0].body.data[0];
   assert.equal(seen[0].body.test_event_code, 'TEST1');
   assert.equal(e.event_name, 'Lead');
@@ -167,8 +168,9 @@ test('Lead в Meta: тело business_messaging, телефон только х�
   assert.equal(e.messaging_channel, 'instagram');
   assert.equal(e.user_data.ig_account_id, IG);
   assert.equal(e.user_data.ig_sid, 'capi1');
-  assert.deepEqual(e.user_data.ph, [createHash('sha256').update('380671234567').digest('hex')]);
-  assert.doesNotMatch(JSON.stringify(seen[0].body), /0671234567|Софія/);
+  assert.equal(e.user_data.ph, undefined);
+  const hash = createHash('sha256').update('380671234567').digest('hex');
+  assert.doesNotMatch(JSON.stringify(seen[0].body), new RegExp(`0671234567|Софія|${hash}`));
   assert.equal(dialogOf('capi1').capi_status, 'sent');
   const logs = db.prepare("SELECT message FROM publish_log WHERE message LIKE '%Lead%'").all().map((r) => r.message).join('\n');
   assert.doesNotMatch(logs, /secret-capi-token/);
@@ -221,4 +223,36 @@ test('Lead в Meta: FluentFox и мусорный пиксель — не шлё
   process.env.META_PIXEL_ID = '1234567890';
   const ff = projects.getProjectBySlug('fluentfox').id;
   assert.equal(await capi.sendLeadEvent({ id: 1, project_id: ff, phone: '+380501112233' }), 'skipped');
+});
+
+test('Lead в Meta: два диалога с одним номером разом — уходит один (аудит Г1)', async () => {
+  process.env.META_PIXEL_ID = '1234567890';
+  process.env.META_CAPI_TOKEN = 'tok';
+  let sent = 0;
+  capi.setFetch(async () => {
+    sent += 1;
+    await new Promise((r) => setTimeout(r, 30));
+    return new Response('{}', { status: 200 });
+  });
+  const mk = (peer) => {
+    db.prepare("INSERT INTO bot_dialogs (project_id, channel, account_id, peer_id, phone) VALUES (?, 'direct', ?, ?, '+380991234500')").run(projectId, IG, peer);
+    return dialogOf(peer);
+  };
+  const r = await Promise.all([capi.sendLeadEvent(mk('race1')), capi.sendLeadEvent(mk('race2'))]);
+  assert.equal(sent, 1);
+  assert.deepEqual(r.sort(), ['duplicate', 'sent']);
+});
+
+test('стоп-тема рядом с исключением всё равно отдаёт человеку (аудит С1)', async () => {
+  const { chooseReply } = await import('../src/bot/funnel.js');
+  const say = (key) => `[${key}]`;
+  const dialog = { step: 'start', lang: null, tags: '', reprompted: 0, reminders_sent: 0, child_age: null };
+  const ask = (text) => chooseReply({ dialog, text, say, entries: [], settings: { stopExtra: 'страховка' } });
+  const r1 = ask('У мене двоє дітей, 8 і 10 років. Є знижка? Бо в минулій школі був обман, я дуже незадоволена');
+  assert.match(String(r1.handoff || ''), /стоп-тема/);
+  assert.equal(r1.text ?? null, null);
+  const r2 = ask('Це відеоуроки чи з живим викладачем? І чи є страховка');
+  assert.match(String(r2.handoff || ''), /стоп-тема/);
+  const ok = ask('У мене двоє дітей, 8 і 10 років. Є знижка?');
+  assert.ok(ok.text);
 });

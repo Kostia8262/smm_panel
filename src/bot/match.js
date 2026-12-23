@@ -84,6 +84,28 @@ export function matchStop(text, extra = '') {
   return null;
 }
 
+/**
+ * Все сработавшие стоп-темы (а не первая). Нужна там, где для одной темы есть
+ * исключение: «двоє дітей, є знижка? і ще скарга» не должно проходить мимо
+ * человека только потому, что первой сработала скидка (security-audit 23.12, С1).
+ */
+export function matchStops(text, extra = '') {
+  const f = flat(text);
+  if (!f) return [];
+  const hits = [];
+  for (const topic of STOP_TOPICS) {
+    const hit = topic.triggers.find((phrase) => hasPhrase(f, phrase));
+    if (hit) hits.push({ id: topic.id, title: topic.title, trigger: hit });
+  }
+  const own = String(extra || '')
+    .split(/[\n;,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .find((phrase) => hasPhrase(f, phrase));
+  if (own) hits.push({ id: 'own', title: 'Своя стоп-тема', trigger: own });
+  return hits;
+}
+
 /** Зацепки записи строками: по переводу строки и точке с запятой. */
 export function triggerList(entry) {
   return String(entry.triggers || '')
