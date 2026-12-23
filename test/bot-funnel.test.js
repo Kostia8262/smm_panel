@@ -194,3 +194,79 @@ test('напоминания: первое, второе, третьего не�
   assert.equal(chooseReply({ dialog: dlg({ step: STEP.trial, reminders_sent: 2 }), kind: 'remind', say }).text, null);
   assert.equal(chooseReply({ dialog: dlg({ step: STEP.done }), kind: 'remind', say }).text, null);
 });
+
+/* ---------------------- новые флоу 23.12 (Figma 46:2) ---------------------- */
+
+test('«дорого»: раз в неделю и пробное; второе «дорого» — прощаемся', () => {
+  const a = run('3800 на місяць? Дорого для нас', dlg({ step: STEP.trial, child_age: 9 }));
+  assert.equal(a.replyKey, 'objection_price');
+  assert.match(a.text, /\[trial_line\|uk\]$/);
+  assert.equal(a.patch.step, STEP.trial);
+  const b = run('все одно дорого', dlg({ step: STEP.trial, child_age: 9, tags: 'price_obj' }));
+  assert.equal(b.replyKey, 'goodbye');
+  assert.equal(b.patch.step, STEP.done);
+  const c = run('дорого', dlg({ step: STEP.askAge }));
+  assert.match(c.text, /\[age_line\|uk\]$/);
+});
+
+test('«подумаем»: одно предложение, потом прощание; напоминание только последнее', () => {
+  const a = run('Дякую, ми подумаємо', dlg({ step: STEP.trial, child_age: 8 }));
+  assert.equal(a.replyKey, 'objection_think');
+  assert.equal(a.patch.reminders_sent, 1);
+  const b = run('ні, поки подумаємо', dlg({ step: STEP.trial, child_age: 8, tags: 'think' }));
+  assert.equal(b.replyKey, 'objection_think_bye');
+  assert.equal(b.patch.step, STEP.done);
+});
+
+test('«не уверены», «вживую или записи», «чем лучше других школ»', () => {
+  assert.equal(run('Боюсь, що йому швидко набридне', dlg({ step: STEP.trial, child_age: 10 })).replyKey, 'objection_unsure');
+  const live = run('Це просто відеоуроки чи з викладачем?');
+  assert.equal(live.replyKey, 'live_format');
+  assert.match(live.text, /\[age_line\|uk\]$/);
+  assert.equal(run('А чем вы отличаетесь от других школ?').replyKey, 'compare_schools');
+  // С возрастом — обычная ветка по возрасту, а не возражение.
+  assert.equal(run('Це відеоуроки? Дитині 9').replyKey, 'age_6_9');
+});
+
+test('«позвоните»: с номером — заявка и человек, днём и ночью разные слова; без номера — просим номер', () => {
+  const day = run('Можете мені подзвонити? 067 123 45 67', dlg(), { now: new Date('2026-12-23T10:00:00Z') });
+  assert.equal(day.replyKey, 'call_me');
+  assert.equal(day.lead, true);
+  assert.equal(day.patch.phone, '+380671234567');
+  assert.ok(day.handoff);
+  assert.match(day.text, /call_me_details/);
+  const night = run('перезвоните, пожалуйста 0671234567', dlg({ child_age: 9 }), { now: new Date('2026-12-23T22:30:00Z') });
+  assert.equal(night.replyKey, 'call_me_night');
+  assert.doesNotMatch(night.text, /call_me_details/);
+  const ask = run('Краще напишіть у телеграм');
+  assert.equal(ask.replyKey, 'call_me_ask_phone');
+  assert.equal(ask.patch.step, STEP.contacts);
+});
+
+test('вложения без текста: голосовое и видео — человеку с ответом, картинка — молча человеку', () => {
+  const v = run('', dlg({ step: STEP.askAge }), { media: ['audio'] });
+  assert.equal(v.replyKey, 'media_voice');
+  assert.ok(v.handoff);
+  assert.equal(run('', dlg(), { media: ['video'] }).replyKey, 'media_other');
+  const img = run('', dlg(), { media: ['image'] });
+  assert.equal(img.text, null);
+  assert.ok(img.handoff);
+});
+
+test('английский: один ответ, дальше человеку; кириллица — обычная воронка', () => {
+  const a = run('Hi! Do you have coding classes for kids?');
+  assert.equal(a.replyKey, 'english');
+  assert.equal(a.patch.step, STEP.askAge);
+  const b = run('8', dlg({ step: STEP.askAge, tags: 'en' }));
+  assert.equal(b.text, null);
+  assert.ok(b.handoff);
+  assert.equal(run('8 років', dlg({ step: STEP.askAge, tags: 'en' })).replyKey, 'age_6_9');
+  assert.notEqual(run('Hi').replyKey, 'english');
+});
+
+test('вопрос о формате с «викладач» — отвечает бот; о самом преподавателе — по-прежнему человеку', () => {
+  assert.equal(run('Це просто відеоуроки чи з викладачем?').replyKey, 'live_format');
+  const who = run('А хто у вас викладач?');
+  assert.equal(who.text, null);
+  assert.match(who.handoff, /сотрудник/);
+});

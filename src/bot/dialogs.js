@@ -287,6 +287,20 @@ function pendingCustomerText(dialogId) {
     .join('\n');
 }
 
+/** Типы вложений в ещё не отвеченных сообщениях клиента (audio, image, video, file…). */
+function pendingCustomerMedia(dialogId) {
+  const lastOut = db.prepare("SELECT MAX(id) AS id FROM bot_messages WHERE dialog_id = ? AND direction = 'out'").get(dialogId).id || 0;
+  const types = new Set();
+  for (const r of db.prepare("SELECT meta FROM bot_messages WHERE dialog_id = ? AND direction = 'in' AND id > ? AND meta IS NOT NULL").all(dialogId, lastOut)) {
+    try {
+      for (const t of JSON.parse(r.meta).attachments || []) types.add(String(t));
+    } catch {
+      /* битая meta — не мешает ответу */
+    }
+  }
+  return [...types];
+}
+
 function sayFor(projectId) {
   return (key, vars = {}) => replies.text(projectId, key, vars.lang || 'uk', vars);
 }
@@ -397,6 +411,7 @@ export async function processPlan(planId, { now = new Date() } = {}) {
     dialog,
     kind: plan.kind,
     text: plan.kind === 'reply' ? pendingCustomerText(dialog.id) : '',
+    media: plan.kind === 'reply' ? pendingCustomerMedia(dialog.id) : [],
     entries: knowledge.liveEntries(dialog.project_id),
     settings: cfg,
     channel: dialog.channel,

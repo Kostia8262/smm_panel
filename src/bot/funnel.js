@@ -158,6 +158,29 @@ const CERTIFICATE = ['сертифікат', 'сертификат', 'подар
 const TWO_KIDS = ['двоє дітей', 'двое детей', 'у мене двоє', 'у меня двое', 'брат і сестра', 'брат и сестра', 'двох дітей', 'двоих детей',
   'друга дитина', 'другу дитину', 'другої дитини', 'на другу дитину', 'второй ребенок', 'второго ребенка', 'на второго ребенка'];
 
+/* Новые флоу 23.12 (Figma «Нові ключові флоу», 46:2). */
+const PRICE_OBJ = ['дорого', 'дорогувато', 'дороговато', 'задорого', 'дуже дорого', 'очень дорого', 'багато для нас', 'многовато', 'не потягнемо', 'не потянем', 'не по кишені', 'не по карману'];
+const THINK = ['подумаємо', 'подумаем', 'я подумаю', 'ще подумаю', 'еще подумаю', 'ещё подумаю', 'порадимось', 'посоветуемся', 'порадитись', 'посоветоваться', 'з чоловіком', 'с мужем', 'з дружиною', 'с женой', 'обговоримо', 'обсудим'];
+const UNSURE = ['не сподобається', 'не понравится', 'набридне', 'надоест', 'швидко кидає', 'быстро бросает', 'все кидає', 'все бросает', 'не впевнена', 'не впевнений', 'не уверена', 'не уверен', 'нічим довго', 'ничем долго'];
+const LIVE = ['відеоурок', 'видеоурок', 'у записі', 'в записі', 'в записи', 'в записях', 'живий викладач', 'живой преподаватель', 'з викладачем чи', 'с преподавателем или', 'це записи', 'это записи', 'наживо чи', 'вживую или', 'як проходять заняття', 'как проходят занятия'];
+const COMPARE = ['чим відрізняєтесь', 'чим ви відрізняєтесь', 'чем отличаетесь', 'чем вы отличаетесь', 'чим ви кращі', 'чем вы лучше', 'чим краще', 'чем лучше', 'інші школи', 'другие школы', 'іншу школу', 'другую школу', 'в іншій школі', 'в другой школе', 'інших шкіл', 'других школ'];
+const CALL = ['подзвоніть', 'позвоните', 'наберіть', 'наберите', 'зателефонуйте', 'перезвоніть', 'перезвоните', 'передзвоніть', 'у вайбер', 'в вайбер', 'у viber', 'в viber', 'у телеграм', 'в телеграм', 'в телеграмм', 'у telegram', 'в telegram', 'у вотсап', 'в вотсап', 'в ватсап', 'у whatsapp', 'в whatsapp'];
+const EN_WORDS = ['hi', 'hello', 'do', 'you', 'have', 'how', 'much', 'price', 'kids', 'kid', 'child', 'children', 'son', 'daughter', 'classes', 'class', 'course', 'courses', 'coding', 'old', 'what', 'is', 'are', 'can', 'my', 'lessons'];
+
+/** Английский: кириллицы нет, латиницей хотя бы два английских слова. */
+export function isEnglish(text) {
+  const t = String(text ?? '').toLowerCase();
+  if (/[а-яіїєґё]/.test(t)) return false;
+  const words = t.split(/[^a-z']+/).filter(Boolean);
+  return words.filter((w) => EN_WORDS.includes(w)).length >= 2;
+}
+
+/** Час по Киеву — администраторы на связи с 9:00 до 23:00. */
+function kyivHour(now) {
+  const h = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Kyiv', hour: 'numeric', hourCycle: 'h23' }).format(now);
+  return Number(h);
+}
+
 /** Сообщение, в котором нет ничего, кроме приветствия. */
 function isGreetingOnly(text) {
   const f = flat(text);
@@ -297,7 +320,9 @@ function decideReply(ctx) {
   // Скидка на второго ребёнка — известное условие (решение владельца 23.12):
   // «у мене двоє, є знижка?» отвечает бот. Остальные скидки — по-прежнему человеку.
   const twoKidsDiscount = stop?.id === 'discount' && (parseAges(text).length >= 2 || any(text, TWO_KIDS));
-  if (stop && !twoKidsDiscount) return out({ handoff: `стоп-тема: ${stop.title} («${stop.trigger}»)`, why: 'стоп-тема' });
+  // «Це відеоуроки чи з викладачем?» — вопрос о формате, а не о сотрудниках (23.12).
+  const liveQuestion = stop?.id === 'staff' && any(text, LIVE);
+  if (stop && !twoKidsDiscount && !liveQuestion) return out({ handoff: `стоп-тема: ${stop.title} («${stop.trigger}»)`, why: 'стоп-тема' });
 
   // Клиент ответил — счётчики тишины обнуляются.
   const base = { reminders_sent: 0 };
@@ -378,6 +403,75 @@ function decideReply(ctx) {
   if (dialog.step === STEP.birthday) {
     return out({ handoff: 'младше 6 — ответ про день рождения, поставить напоминание', patch: base, why: 'день рождения' });
   }
+
+  /* Новые флоу 23.12: вложения, английский, «позвоните», возражения.
+     Ответ = суть + хвост по шагу: возраст неизвестен — спросить его,
+     известен — предложить пробное. */
+  const askingAge = [STEP.start, STEP.askAge].includes(dialog.step || STEP.start);
+  const tail = () => (!dialog.child_age && askingAge
+    ? { line: say('age_line'), step: STEP.askAge }
+    : { line: say('trial_line'), step: STEP.trial });
+  const withTail = (key, why, extra = {}) => {
+    const t = tail();
+    return out({ text: `${say(key)}\n\n${t.line}`, replyKey: key, patch: { ...base, step: t.step, ...extra }, why });
+  };
+
+  const media = Array.isArray(ctx.media) ? ctx.media : [];
+  if (!text.trim() && media.length) {
+    if (media.includes('audio')) {
+      return out({ text: say('media_voice'), replyKey: 'media_voice', handoff: 'голосовое без текста — прослушать', patch: base, why: 'голосовое' });
+    }
+    if (media.includes('video') || media.includes('file')) {
+      return out({ text: say('media_other'), replyKey: 'media_other', handoff: 'видео или файл без текста — посмотреть', patch: base, why: 'вложение' });
+    }
+    // Картинку не отличить от стикера-«лайка» — молча показываем человеку.
+    if (media.includes('image')) return out({ handoff: 'картинка без текста — посмотреть', patch: base, why: 'картинка' });
+  }
+
+  if (tags.has('en') && !/[а-яіїєґё]/i.test(text)) {
+    return out({ handoff: 'пишет по-английски — ответить человеку', patch: base, why: 'английский' });
+  }
+  if (isEnglish(text) && askingAge) {
+    tags.add('en');
+    return out({ text: say('english'), replyKey: 'english', patch: { ...base, step: STEP.askAge }, why: 'английский' });
+  }
+
+  if (any(text, CALL)) {
+    const phone = parsePhone(text);
+    if (!phone) {
+      return out({ text: say('call_me_ask_phone'), replyKey: 'call_me_ask_phone', patch: { ...base, step: STEP.contacts }, why: 'просят связаться — нужен номер' });
+    }
+    const hour = kyivHour(ctx.now instanceof Date ? ctx.now : new Date());
+    const key = hour >= 9 && hour < 23 ? 'call_me' : 'call_me_night';
+    const details = dialog.child_age ? '' : `\n\n${say('call_me_details')}`;
+    return out({
+      text: `${say(key)}${details}`,
+      replyKey: key,
+      handoff: 'просит связаться (звонок или мессенджер) — номер в заявке',
+      lead: true,
+      patch: { ...base, phone, step: STEP.done },
+      why: 'позвоните мне',
+    });
+  }
+
+  if (any(text, PRICE_OBJ)) {
+    if (tags.has('price_obj')) {
+      return out({ text: say('goodbye'), replyKey: 'goodbye', patch: { ...base, reminders_sent: 2, step: STEP.done }, why: 'второе «дорого»' });
+    }
+    tags.add('price_obj');
+    return withTail('objection_price', '«дорого»');
+  }
+  if (any(text, THINK) && text.length < 160) {
+    if (tags.has('think')) {
+      return out({ text: say('objection_think_bye'), replyKey: 'objection_think_bye', patch: { ...base, reminders_sent: 2, step: STEP.done }, why: 'второе «подумаем»' });
+    }
+    tags.add('think');
+    // После «подумаем» — только последнее напоминание, без двухчасового.
+    return withTail('objection_think', '«подумаем»', { reminders_sent: 1 });
+  }
+  if (!ages.length && any(text, UNSURE)) return withTail('objection_unsure', '«не уверены»');
+  if (!ages.length && any(text, LIVE)) return withTail('live_format', 'вживую или записи');
+  if (!ages.length && any(text, COMPARE)) return withTail('compare_schools', 'сравнивают со школами');
 
   if (dialog.step === STEP.abroad && !ages.length) {
     return out({ text: say('ask_contacts'), replyKey: 'ask_contacts', patch: { ...base, step: STEP.contacts, preferred_time: parsePreferredTime(text) }, why: 'за границей → контакты' });
