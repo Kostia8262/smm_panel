@@ -372,7 +372,7 @@ function decideReply(ctx) {
   if (any(text, OFFLINE) && !tags.has('offline')) {
     tags.add('offline');
     if (!ages.length && !dialog.child_age) {
-      return out({ text: say('offline'), replyKey: 'offline', patch: { ...base, step: STEP.askAge }, why: 'офлайн: адреса и возраст' });
+      return out({ text: say('offline'), replyKey: 'offline', patch: { ...base, step: STEP.askAge }, why: 'офлайн: только онлайн, спросить возраст' });
     }
   }
   if (any(text, CERTIFICATE) && !tags.has('certificate')) {
@@ -389,10 +389,7 @@ function decideReply(ctx) {
     if (age < 6) {
       return out({ text: say('age_under6'), replyKey: 'age_under6', patch: { ...base, child_age: age, step: STEP.birthday }, why: 'младше 6' });
     }
-    // Офлайн-цены владелец не подтвердил: после возраста сразу контакты.
-    if (tags.has('offline')) {
-      return out({ text: say('ask_contacts'), replyKey: 'ask_contacts', patch: { ...base, child_age: age, step: STEP.contacts }, why: 'офлайн: возраст → контакты' });
-    }
+    // Офлайн неактуален (решение владельца 23.12): после возраста — обычная ветка.
     const branch = age <= 9 ? 'age_6_9' : age <= 13 ? 'age_10_13' : 'age_14_18';
     return out({
       text: `${say(branch, { age })}\n\n${say('step2_common')}`,
