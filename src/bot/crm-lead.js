@@ -21,6 +21,7 @@
 import { getSetting } from '../staff.js';
 import { decrypt } from '../secrets.js';
 import { leadsUrlAllowed } from '../leads-settings.js';
+import { leadLabels, leadNote } from './referral.js';
 
 export const LEAD_SOURCE = 'ig_dm';
 /** Messenger — своя метка: заявки из Facebook не смешиваются с Instagram. */
@@ -51,6 +52,7 @@ export function leadBody(dialog) {
     dialog.preferred_time ? `Зручно: ${dialog.preferred_time}` : '',
     dialog.tags ? `Мітки: ${dialog.tags}` : '',
     dialog.lang === 'ru' ? 'Пише російською' : '',
+    leadNote(dialog),
   ].filter(Boolean).join('\n');
   // Админка требует имя от двух букв: без имени — понятная заглушка.
   const name = dialog.contact_name && dialog.contact_name.length >= 2 ? dialog.contact_name : 'Без імені (Direct)';
@@ -61,8 +63,9 @@ export function leadBody(dialog) {
     // /api/leads/admin берёт source как есть (sanitize, без списка) — fb_dm проходит.
     source: dialog.channel === 'messenger' ? LEAD_SOURCE_FB : LEAD_SOURCE,
     notes,
-    utm_source: dialog.channel === 'messenger' ? 'facebook' : 'instagram',
-    utm_medium: dialog.channel === 'messenger' ? 'messenger' : 'direct',
+    // Метки рекламы (src/bot/referral.js): из объявления — utm_medium paid,
+    // кампания и id объявления; админка берёт utm_campaign/content/term как есть.
+    ...leadLabels(dialog),
   };
 }
 

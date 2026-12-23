@@ -176,7 +176,7 @@ export function botSettingsView(ctx) {
       tok.value = settings.verifyToken;
       hook.append(url, tok);
       hook.append(
-        el('div', 'field__hint', 'Кабинет Meta → приложение → Webhooks: Callback URL и Verify Token отсюда, поля messages, messaging_postbacks (Messenger) и comments (Instagram). Подпись событий проверяется секретом приложения из карточки Facebook.')
+        el('div', 'field__hint', 'Кабинет Meta → приложение → Webhooks: Callback URL и Verify Token отсюда, поля messages, messaging_postbacks, messaging_referrals (Messenger — метки рекламы) и comments (Instagram). Подпись событий проверяется секретом приложения из карточки Facebook.')
       );
       body.append(hook);
     }

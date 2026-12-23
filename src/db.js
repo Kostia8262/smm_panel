@@ -1561,6 +1561,24 @@ const MIGRATIONS = [
       CREATE UNIQUE INDEX idx_bot_plans_one_sending ON bot_reply_plans(dialog_id, kind) WHERE status = 'sending';
     `,
   },
+  {
+    // 23.12.2026: метки рекламы для заявок из Direct и Messenger. Первое
+    // касание — объявление «Написать в Direct» или ссылка m.me с ref — Meta
+    // присылает полем `referral`; без него заявка из рекламы в CRM выглядела
+    // как органика. `capi_*` — серверная событие Lead в Meta (одно на диалог).
+    name: '038-bot-ad-referral',
+    sql: `
+      ALTER TABLE bot_dialogs ADD COLUMN ad_source TEXT;
+      ALTER TABLE bot_dialogs ADD COLUMN ad_type TEXT;
+      ALTER TABLE bot_dialogs ADD COLUMN ad_id TEXT;
+      ALTER TABLE bot_dialogs ADD COLUMN ad_ref TEXT;
+      ALTER TABLE bot_dialogs ADD COLUMN ad_title TEXT;
+      ALTER TABLE bot_dialogs ADD COLUMN ad_post_id TEXT;
+      ALTER TABLE bot_dialogs ADD COLUMN ad_at TEXT;
+      ALTER TABLE bot_dialogs ADD COLUMN capi_status TEXT;
+      ALTER TABLE bot_dialogs ADD COLUMN capi_at TEXT;
+    `,
+  },
 ];
 
 function migrate() {

@@ -20,6 +20,8 @@ import * as replies from './replies.js';
 import { chooseReply, parseAges, STEP, WAITING_STEPS } from './funnel.js';
 import { sendText, SendError } from './send.js';
 import { createLead } from './crm-lead.js';
+import { parseReferral } from './referral.js';
+import { sendLeadEvent } from './meta-capi.js';
 
 const HOUR = 3600 * 1000;
 export const WINDOW_MS = 24 * HOUR;
@@ -185,8 +187,43 @@ export function ingest(body, { now = new Date(), allowed = null } = {}) {
   return stats;
 }
 
+/**
+ * Первое касание из рекламы или ссылки с ref (src/bot/referral.js). Пишется
+ * один раз: следующее объявление не перетирает то, откуда человек пришёл.
+ */
+function saveReferral(dialogId, referral, at) {
+  if (!referral) return;
+  db.prepare(
+    `UPDATE bot_dialogs SET ad_source = ?, ad_type = ?, ad_id = ?, ad_ref = ?, ad_title = ?, ad_post_id = ?, ad_at = ?
+      WHERE id = ? AND ad_at IS NULL`
+  ).run(referral.source, referral.type, referral.adId, referral.ref, referral.title, referral.postId, at, dialogId);
+}
+
+/** Отдельное событие `referral` (Messenger) или «Начать» с ref — без сообщения. */
+function ingestReferralOnly(object, entryId, ev, referral, now, allowed) {
+  const accountId = String(ev.recipient?.id || entryId || '');
+  const peerId = String(ev.sender?.id || '');
+  if (!accountId || !peerId || accountId === peerId) return 'skipped';
+  const projectId = projectForAccount(object, accountId, { allowed }) ?? projectForAccount(object, entryId, { allowed });
+  if (!projectId) return 'skipped';
+  const channel = object === 'instagram' ? 'direct' : 'messenger';
+  const at = Number.isFinite(ev.timestamp) ? iso(ev.timestamp) : iso(now);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const dialog = upsertDialog(projectId, channel, accountId, peerId);
+    saveReferral(dialog.id, referral, at);
+    db.exec('COMMIT');
+    return 'referrals';
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
 function ingestMessaging(object, entryId, ev, now, allowed) {
   const msg = ev?.message;
+  const referral = parseReferral(ev);
+  if ((!msg || !msg.mid) && referral) return ingestReferralOnly(object, entryId, ev, referral, now, allowed);
   if (!msg || !msg.mid) return 'skipped'; // прочтения, доставки, реакции
   if (msg.is_deleted || msg.is_unsupported) return 'skipped';
   const echo = Boolean(msg.is_echo);
@@ -207,6 +244,7 @@ function ingestMessaging(object, entryId, ev, now, allowed) {
   db.exec('BEGIN IMMEDIATE');
   try {
     const dialog = upsertDialog(projectId, channel, accountId, peerId);
+    if (!echo) saveReferral(dialog.id, referral, at);
     const result = echo ? onEcho(dialog, { mid: msg.mid, text, at, meta }) : onCustomer(dialog, { mid: msg.mid, text, at, meta, now });
     db.exec('COMMIT');
     return result;
@@ -380,6 +418,12 @@ function claimLead(dialogId) {
   return info.changes > 0;
 }
 
+/** Отправки Lead в Meta «в полёте» — тесты дожидаются их через `settleLeadEvents`. */
+const leadEvents = new Set();
+export async function settleLeadEvents() {
+  return Promise.all([...leadEvents]);
+}
+
 async function maybeLead(dialogId) {
   if (!claimLead(dialogId)) return false;
   const d = getDialogRow(dialogId);
@@ -387,6 +431,10 @@ async function maybeLead(dialogId) {
   patchDialog(dialogId, { lead_status: r.status, lead_id: r.id ?? null, lead_error: r.error ?? null });
   if (r.status === 'sent') log('info', `бот: заявка из диалога #${dialogId} записана в CRM школы`);
   else log('warn', `бот: заявка из диалога #${dialogId} не записана — ${r.error}`);
+  // Lead в Meta — не ждём: заявка и ответ клиенту от Meta не зависят.
+  const ev = sendLeadEvent(d).catch(() => 'failed');
+  leadEvents.add(ev);
+  ev.finally(() => leadEvents.delete(ev));
   return true;
 }
 
@@ -566,6 +614,7 @@ function dialogView(d) {
     attention: d.attention,
     draftText: d.draft_text,
     lead: d.lead_status ? { status: d.lead_status, id: d.lead_id, error: d.lead_error } : null,
+    ad: d.ad_at ? { fromAd: Boolean(d.ad_id) || d.ad_source === 'ADS', id: d.ad_id, ref: d.ad_ref, title: d.ad_title } : null,
     last: last ? { text: String(last.text).slice(0, 140), source: last.source, at: last.sent_at } : null,
   };
 }
