@@ -43,6 +43,9 @@ export const FACEBOOK_SCOPES = [
   'instagram_manage_comments',
   'instagram_manage_insights',
   'instagram_manage_messages',
+  // Бот: подписка страницы на вебхук и ответы в Messenger (24.12.2026).
+  'pages_manage_metadata',
+  'pages_messaging',
 ];
 
 /** Без этих прав панель не публикует и не снимает посты. */

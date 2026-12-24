@@ -19,6 +19,7 @@ import { ImportError } from './site-import.js';
 import { getProject } from '../projects.js';
 import * as dialogs from './dialogs.js';
 import * as replies from './replies.js';
+import * as subscribe from './subscribe.js';
 
 const { BotError } = knowledge;
 
@@ -84,7 +85,7 @@ export function mountBotRoutes(app, { requireAccess, currentProjectId, can }) {
     } catch (err) {
       // Сбой сбора с сайта объясняем словами: «сайт не ответил» — это не
       // поломка панели, и владелец должен понять, что чинить.
-      if (err instanceof BotError || err instanceof ImportError || err instanceof dialogs.DialogError) {
+      if (err instanceof BotError || err instanceof ImportError || err instanceof dialogs.DialogError || err instanceof subscribe.SubscribeError) {
         return res.status(err.status).json({ error: err.message });
       }
       log('error', `бот: сбой на ${req.method} ${req.path}: ${err.message}`);
@@ -256,6 +257,15 @@ export function mountBotRoutes(app, { requireAccess, currentProjectId, can }) {
       log('info', `бот: режим — ${after.autoReply ? 'отвечает сам' : 'только черновики'} в проекте #${projectId}`);
     }
     res.json({ settings: after });
+  }));
+
+  /* Подписка страницы на приложение: без неё Meta не шлёт вебхук. Владелец. */
+  router.get('/subscription', manage, handle(async (req, res) => {
+    res.json(await subscribe.pageSubscription(currentProjectId(req)));
+  }));
+
+  router.post('/subscription', manage, handle(async (req, res) => {
+    res.json(await subscribe.subscribePage(currentProjectId(req)));
   }));
 
   /* ------------------------------ входящие ------------------------------ */

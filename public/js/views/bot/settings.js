@@ -160,6 +160,35 @@ export function botSettingsView(ctx) {
 
   /* ------------------------------- переписка ------------------------------- */
 
+  /** Подписка страницы на приложение — без неё Meta не шлёт событий вовсе. */
+  function subscriptionField() {
+    const f = el('div', 'field');
+    f.append(el('label', 'field__label', 'Подписка страницы на события'));
+    const status = el('div', 'field__hint', 'Проверяю…');
+    const btn = button('Подписать страницу на события', {
+      iconName: 'check',
+      onClick: async () => {
+        btn.disabled = true;
+        try {
+          show(await api.botSubscribe());
+          toast('Страница подписана — Meta начнёт присылать сообщения');
+        } catch (e) {
+          status.textContent = e.message;
+        } finally {
+          btn.disabled = false;
+        }
+      },
+    });
+    const show = (s) => {
+      if (!s.apps.length) status.textContent = 'Страница не подписана ни на одно приложение — сообщения из Direct и Messenger не приходят.';
+      else if (s.missing.length) status.textContent = `Подписана (${s.apps.map((a) => a.name).join(', ')}), но не хватает полей: ${s.missing.join(', ')}.`;
+      else status.textContent = `Подписана: ${s.apps.map((a) => a.name).join(', ')} — события идут.`;
+    };
+    api.botSubscription().then(show, (e) => (status.textContent = e.message));
+    f.append(btn, status);
+    return f;
+  }
+
   function dialogsPanel() {
     const p = panel('Переписка: вебхук Meta и пауза');
     const body = el('div', 'stack');
@@ -179,6 +208,7 @@ export function botSettingsView(ctx) {
         el('div', 'field__hint', 'Кабинет Meta → приложение → Webhooks: Callback URL и Verify Token отсюда, поля messages, messaging_postbacks, messaging_referrals (Messenger — метки рекламы) и comments (Instagram). Подпись событий проверяется секретом приложения из карточки Facebook.')
       );
       body.append(hook);
+      body.append(subscriptionField());
     }
 
     const delay = el('div', 'field');
