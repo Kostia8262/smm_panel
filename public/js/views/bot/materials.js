@@ -7,7 +7,7 @@
  */
 
 import { api } from '../../api.js';
-import { el, button, iconButton, panel, note, empty, toast } from '../../ui.js';
+import { el, button, iconButton, panel, note, empty, toast, projectTabs } from '../../ui.js';
 import { icon } from '../../icons.js';
 
 export function materialsView(ctx, { tabs }) {
@@ -19,6 +19,13 @@ export function materialsView(ctx, { tabs }) {
   // Итог последнего сбора. Держим в состоянии: перерисовка после сбора иначе
   // стирала предложение завести ответы раньше, чем его успевали прочитать.
   let collected = null;
+
+  ctx.setTopbar({
+    title: 'Бот-консультант',
+    subtitle: 'Материалы: справка, из которой делаются ответы',
+    actions: [button('Настройки бота', { iconName: 'settings', onClick: () => (location.hash = '#/bot/settings') })],
+  });
+  box.append(projectTabs({ projects: ctx.state.projects, current: ctx.state.projectId, onPick: (id) => ctx.switchProject(id) }));
 
   const host = el('div', 'stack');
   box.append(tabs, host);
@@ -68,8 +75,30 @@ export function materialsView(ctx, { tabs }) {
       )
     );
 
+    // Адрес сайта живёт здесь, рядом со сбором (24.12 переехал из настроек):
+    // пусто — берётся сайт проекта по умолчанию.
+    if (data.canManage) {
+      const field = el('div', 'field');
+      field.append(el('label', 'field__label', 'Сайт школы'));
+      const input = el('input', 'input');
+      input.type = 'url';
+      input.value = data.siteUrl || '';
+      input.placeholder = 'https://mycomputer.education';
+      input.addEventListener('change', async () => {
+        try {
+          await api.saveBotSettings({ siteUrl: input.value.trim() });
+          toast('Адрес сайта сохранён', 'ok');
+          await load();
+        } catch (err) {
+          toast(err.message, 'danger');
+        }
+      });
+      field.append(input, el('div', 'field__hint', 'Сохраняется само. Пусто — сайт проекта по умолчанию.'));
+      body.append(field);
+    }
+
     const row = el('div', 'bot-tools');
-    row.append(el('span', 'field__hint', `Источник: ${data.siteUrl || 'не задан — впишите адрес в настройках бота'}`));
+    if (!data.canManage) row.append(el('span', 'field__hint', `Источник: ${data.siteUrl || 'не задан'}`));
     if (data.canManage && data.siteUrl) {
       row.append(
         button('Собрать сейчас', {

@@ -80,7 +80,7 @@ test('настройки создаются сами и бот по умолча
   const fresh = projects.createProject({ slug: 'bot2', title: 'Бот 2' }).id;
   const cfg = knowledge.settings(fresh);
   assert.equal(cfg.enabled, false, 'новый проект не начинает отвечать клиентам сам собой');
-  assert.equal(cfg.autoReply, true);
+  assert.equal(cfg.autoReply, false, 'новый проект начинает с черновиков');
   assert.deepEqual(cfg.channels, ['direct', 'messenger', 'comments']);
 });
 
@@ -92,7 +92,7 @@ test('выключенный бот ничего не отправит, хотя
 });
 
 test('включённый бот отправляет ровно текст записи', () => {
-  knowledge.saveSettings(projectId, { enabled: true });
+  knowledge.saveSettings(projectId, { enabled: true, autoReply: true });
   const res = knowledge.tryQuestion(projectId, 'скільки коштує?');
   assert.equal(res.willSend, res.entry.answer);
   assert.match(res.willSend, /3800/);

@@ -1,8 +1,13 @@
 /**
- * Настройки бота: включение, режим, каналы, ответ «не знаю», свои стоп-темы.
+ * Настройки бота: включение, режим, каналы, подключение к Meta, стоп-темы.
  *
  * Эти переключатели решают, что уйдёт клиенту без человека, поэтому они за
  * владельцем (право `bot_settings`), а СММщик видит их только на чтение.
+ *
+ * 24.12.2026 страница упрощена: каждое поле сохраняется само (было пять кнопок
+ * «Сохранить»), техника вебхука свёрнута в строку состояния, мёртвая настройка
+ * «Когда ответа нет в базе» убрана (в переписке этот текст не используется),
+ * адрес сайта переехал на вкладку «Материалы».
  */
 
 import { api } from '../../api.js';
@@ -14,11 +19,13 @@ export function botSettingsView(ctx) {
   let settings = null;
   let specs = null;
   let canManage = false;
+  // Состояние подключения к Meta: подписка страницы и последнее сообщение.
+  let link = null;
 
   ctx.setTopbar({
     title: 'Настройки бота',
     subtitle: 'Что уходит клиенту без человека',
-    actions: [button('К базе знаний', { iconName: 'chat', onClick: () => (location.hash = '#/bot') })],
+    actions: [button('К базе ответов', { iconName: 'chat', onClick: () => (location.hash = '#/bot') })],
   });
 
   box.append(
@@ -48,34 +55,43 @@ export function botSettingsView(ctx) {
       return;
     }
     render();
+    if (canManage) {
+      api.botSubscription().then(
+        (s) => {
+          link = s;
+          render();
+        },
+        (e) => {
+          link = { error: e.message };
+          render();
+        }
+      );
+    }
   }
 
   async function save(patch, word) {
     try {
       settings = (await api.saveBotSettings(patch)).settings;
       toast(word, 'ok');
-      render();
     } catch (err) {
       toast(err.message, 'danger');
-      render();
     }
+    render();
   }
 
   function render() {
     host.textContent = '';
     if (!canManage) {
       host.append(
-        note(
-          'warn',
-          'Настройки меняет владелец',
-          'Вам видно, как бот настроен сейчас. База знаний открыта на правку — именно она решает, что бот отвечает.'
-        )
+        note('warn', 'Настройки меняет владелец', 'Вам видно, как бот настроен сейчас. База ответов открыта на правку — именно она решает, что бот отвечает.')
       );
     }
-    host.append(mainPanel(), dialogsPanel(), textsPanel(), stopPanel());
+    host.append(mainPanel());
+    if (canManage) host.append(metaPanel());
+    host.append(stopPanel());
   }
 
-  /* ------------------------------ включение ------------------------------ */
+  /* ------------------------------ работа бота ------------------------------ */
 
   function mainPanel() {
     const p = panel('Работа бота');
@@ -87,29 +103,49 @@ export function botSettingsView(ctx) {
         on: settings.enabled,
         title: 'Бот включён',
         hint: settings.enabled
-          ? 'Бот разбирает сообщения клиентов и отвечает по базе знаний.'
-          : 'Пока выключен, панель только собирает переписку — клиенту ничего не уходит. Так и надо, пока база знаний не наполнена.',
+          ? 'Бот разбирает сообщения клиентов и отвечает по воронке и базе ответов.'
+          : 'Выключен: переписка собирается, клиенту ничего не уходит.',
         onChange: (v) => save({ enabled: v }, v ? 'Бот включён' : 'Бот выключен'),
       })
     );
 
-    body.append(
-      toggle({
-        on: settings.autoReply,
-        title: 'Отвечать сразу, без подтверждения',
-        hint: settings.autoReply
-          ? 'Так клиент получает ответ за секунды — это и есть смысл бота. Стоп-темы и незнакомые вопросы всё равно уходят человеку.'
-          : 'Режим черновиков: бот готовит ответ, человек жмёт «отправить». Безопаснее, но мгновенным ответ уже не будет.',
-        onChange: (v) => save({ autoReply: v }, v ? 'Бот отвечает сам' : 'Только черновики'),
-      })
+    const mode = el('div', 'field');
+    mode.append(el('label', 'field__label', 'Режим'));
+    const modes = el('div', 'chips bot-fit');
+    for (const [auto, title] of [
+      [false, 'Черновики'],
+      [true, 'Отвечает сам'],
+    ]) {
+      const chip = el('button', 'chip', title);
+      chip.type = 'button';
+      if (settings.autoReply === auto) chip.setAttribute('aria-pressed', 'true');
+      chip.disabled = !canManage;
+      chip.addEventListener('click', () => {
+        if (settings.autoReply !== auto) save({ autoReply: auto }, auto ? 'Бот отвечает сам' : 'Только черновики');
+      });
+      modes.append(chip);
+    }
+    mode.append(modes);
+    mode.append(
+      el(
+        'div',
+        'field__hint',
+        settings.autoReply
+          ? 'Ответ уходит клиенту за секунды. Стоп-темы и незнакомые вопросы всё равно уходят человеку.'
+          : 'Бот готовит ответ, человек проверяет и отправляет одной кнопкой во «Входящих».'
+      )
     );
+    body.append(mode);
 
     const chans = el('div', 'field');
     chans.append(el('label', 'field__label', 'Где бот работает'));
-    const chips = el('div', 'chips chips--wrap');
+    const chips = el('div', 'chips chips--wrap bot-fit');
+    // Messenger без подписки полей страницы событий не получает: так и пишем.
+    const messengerOff = link && !link.error && link.missing?.length > 0;
     for (const id of specs.channelList) {
       const on = settings.channels.includes(id);
-      const chip = el('button', 'chip', specs.channels[id].title);
+      const off = id === 'messenger' && messengerOff;
+      const chip = el('button', 'chip', off ? `${specs.channels[id].title} · не подключён` : specs.channels[id].title);
       chip.type = 'button';
       if (on) chip.setAttribute('aria-pressed', 'true');
       chip.disabled = !canManage;
@@ -120,168 +156,111 @@ export function botSettingsView(ctx) {
       chips.append(chip);
     }
     chans.append(chips);
-    chans.append(
-      el(
-        'div',
-        'field__hint',
-        'В личных сообщениях Meta разрешает автоответ только сутки с последнего сообщения клиента — дальше отвечает человек. Под постами такого окна нет.'
-      )
-    );
+    chans.append(el('div', 'field__hint', 'В Direct и Messenger Meta разрешает боту писать только сутки после сообщения клиента.'));
     body.append(chans);
 
-    const site = el('div', 'field');
-    site.append(el('label', 'field__label', 'Сайт школы — откуда собирать материалы'));
-    const siteInput = el('input', 'input');
-    siteInput.value = settings.siteUrl || '';
-    siteInput.placeholder = 'https://mycomputer.education';
-    siteInput.disabled = !canManage;
-    site.append(siteInput);
-    site.append(
-      el(
-        'div',
-        'field__hint',
-        'Пусто — панель возьмёт адрес сети по названию проекта. Сбор идёт на вкладке «Материалы».'
-      )
+    body.append(
+      numberField({
+        label: 'Пауза перед ответом, секунд',
+        value: settings.replyDelaySec ?? 10,
+        min: 3,
+        max: 60,
+        hint: 'Чтобы человек успел вступить, а несколько сообщений клиента склеились в один ответ.',
+        onSave: (v) => save({ replyDelaySec: v }, 'Пауза сохранена'),
+      }),
+      numberField({
+        label: 'Возвращать диалог боту после тишины, дней',
+        value: settings.dialogClosedDays ?? 0,
+        min: 0,
+        max: 365,
+        hint: '0 — никогда: диалог остаётся у человека до кнопки «Вернуть боту».',
+        onSave: (v) => save({ dialogClosedDays: v }, 'Сохранено'),
+      })
     );
-    if (canManage) {
-      const actions = el('div', 'bot-actions');
-      actions.append(
-        button('Сохранить адрес', {
-          iconName: 'check',
-          onClick: () => save({ siteUrl: siteInput.value }, 'Адрес сохранён'),
-        })
-      );
-      site.append(actions);
-    }
-    body.append(site);
-
     return p;
   }
 
-  /* ------------------------------- переписка ------------------------------- */
+  /* ---------------------------- подключение к Meta ---------------------------- */
 
-  /** Подписка страницы на приложение — без неё Meta не шлёт событий вовсе. */
-  function subscriptionField() {
-    const f = el('div', 'field');
-    f.append(el('label', 'field__label', 'Подписка страницы на события'));
-    const status = el('div', 'field__hint', 'Проверяю…');
-    const btn = button('Подписать страницу на события', {
+  function metaPanel() {
+    const p = panel('Подключение к Meta');
+    const body = el('div', 'stack');
+    p.append(body);
+
+    const status = el('div', 'bot-link');
+    if (!link) {
+      status.append(el('span', 'field__hint', 'Проверяю подключение…'));
+    } else {
+      const ok = !link.error && link.subscribed;
+      const dot = el('span', `dot ${ok ? 'dot--ok' : 'dot--danger'}`);
+      const text = el('div');
+      text.append(
+        el(
+          'div',
+          'bot-link__title',
+          link.error ? 'Не удалось проверить подключение' : ok ? 'Meta присылает сообщения' : 'Страница не подписана — сообщения не приходят'
+        )
+      );
+      const sub = [];
+      if (link.lastEventAt) sub.push(`последнее сообщение клиента — ${humanTime(link.lastEventAt)}`);
+      else sub.push('сообщений от клиентов ещё не было');
+      if (link.error) sub.push(link.error);
+      text.append(el('div', 'field__hint', sub.join(' · ')));
+      status.append(dot, text);
+    }
+    body.append(status);
+
+    // Техника — для настройки и починки, в обычные дни не нужна.
+    const more = el('details', 'bot-stop');
+    const head = el('summary', 'bot-stop__head');
+    head.append(el('span', 'bot-stop__title', 'Подробнее: вебхук и подписка страницы'));
+    more.append(head);
+    const inner = el('div', 'stack bot-stop__words');
+
+    const hook = el('div', 'field');
+    hook.append(el('label', 'field__label', 'Адрес вебхука и Verify Token — для кабинета Meta'));
+    const url = el('input', 'input');
+    url.readOnly = true;
+    url.value = `${location.origin}/webhooks/meta`;
+    const tok = el('input', 'input');
+    tok.readOnly = true;
+    tok.value = settings.verifyToken || '';
+    hook.append(url, tok);
+    inner.append(hook);
+
+    const subField = el('div', 'field');
+    subField.append(el('label', 'field__label', 'Подписка страницы на приложение'));
+    if (link && !link.error) {
+      subField.append(
+        el(
+          'div',
+          'field__hint',
+          link.subscribed
+            ? `Подписана: ${link.apps.map((a) => a.name).join(', ')}.${link.missing.length ? ' Messenger не подключён — нужен сценарий Messenger в кабинете Meta.' : ''}`
+            : 'Не подписана. Без подписки Meta не присылает сообщения, даже если адрес подтверждён.'
+        )
+      );
+    }
+    const actions = el('div', 'bot-actions');
+    const btn = button(link?.subscribed ? 'Подписать заново' : 'Подписать страницу на события', {
       iconName: 'check',
       onClick: async () => {
         btn.disabled = true;
         try {
-          show(await api.botSubscribe());
-          toast('Страница подписана — Meta начнёт присылать сообщения');
+          link = { ...(await api.botSubscribe()), lastEventAt: link?.lastEventAt || null };
+          toast('Страница подписана — Meta будет присылать сообщения', 'ok');
         } catch (e) {
-          status.textContent = e.message;
-        } finally {
-          btn.disabled = false;
+          toast(e.message, 'danger');
         }
+        render();
       },
     });
-    const show = (s) => {
-      if (!s.subscribed) status.textContent = 'Страница не подписана на приложение — сообщения из Direct и Messenger не приходят.';
-      else if (s.missing.length) status.textContent = `Подписана: ${s.apps.map((a) => a.name).join(', ')} — Direct Instagram идёт. Для Messenger не хватает полей ${s.missing.join(', ')} (нужен сценарий Messenger в кабинете).`;
-      else status.textContent = `Подписана: ${s.apps.map((a) => a.name).join(', ')} — события идут.`;
-    };
-    api.botSubscription().then(show, (e) => (status.textContent = e.message));
-    f.append(btn, status);
-    return f;
-  }
+    actions.append(btn);
+    subField.append(actions);
+    inner.append(subField);
 
-  function dialogsPanel() {
-    const p = panel('Переписка: вебхук Meta и пауза');
-    const body = el('div', 'stack');
-    p.append(body);
-
-    if (canManage && settings.verifyToken) {
-      const hook = el('div', 'field');
-      hook.append(el('label', 'field__label', 'Адрес вебхука и Verify Token'));
-      const url = el('input', 'input');
-      url.readOnly = true;
-      url.value = `${location.origin}/webhooks/meta`;
-      const tok = el('input', 'input');
-      tok.readOnly = true;
-      tok.value = settings.verifyToken;
-      hook.append(url, tok);
-      hook.append(
-        el('div', 'field__hint', 'Кабинет Meta → приложение → Webhooks: Callback URL и Verify Token отсюда, поля messages, messaging_postbacks, messaging_referrals (Messenger — метки рекламы) и comments (Instagram). Подпись событий проверяется секретом приложения из карточки Facebook.')
-      );
-      body.append(hook);
-      body.append(subscriptionField());
-    }
-
-    const delay = el('div', 'field');
-    delay.append(el('label', 'field__label', 'Пауза перед ответом, секунд'));
-    const delayInput = el('input', 'input');
-    delayInput.type = 'number';
-    delayInput.min = '3';
-    delayInput.max = '60';
-    delayInput.value = String(settings.replyDelaySec ?? 10);
-    delayInput.disabled = !canManage;
-    delay.append(delayInput);
-    delay.append(el('div', 'field__hint', 'За эти секунды человек успевает вступить, а очередь сообщений клиента склеивается в один ответ. Решение владельца — 10.'));
-    body.append(delay);
-
-    const closed = el('div', 'field');
-    closed.append(el('label', 'field__label', 'Возвращать диалог боту после тишины, дней'));
-    const closedInput = el('input', 'input');
-    closedInput.type = 'number';
-    closedInput.min = '0';
-    closedInput.max = '365';
-    closedInput.value = String(settings.dialogClosedDays ?? 0);
-    closedInput.disabled = !canManage;
-    closed.append(closedInput);
-    closed.append(el('div', 'field__hint', '0 — никогда: ответил человек, и диалог его до кнопки «Вернуть боту» во «Входящих».'));
-    body.append(closed);
-
-    if (canManage) {
-      const actions = el('div', 'bot-actions');
-      actions.append(
-        button('Сохранить', {
-          variant: 'primary',
-          iconName: 'check',
-          onClick: () => save({ replyDelaySec: Number(delayInput.value), dialogClosedDays: Number(closedInput.value) }, 'Сохранено'),
-        })
-      );
-      body.append(actions);
-    }
-    return p;
-  }
-
-  /* -------------------------------- тексты -------------------------------- */
-
-  function textsPanel() {
-    const p = panel('Когда ответа нет в базе');
-    const body = el('div', 'stack');
-    p.append(body);
-
-    const area = el('textarea', 'textarea');
-    area.rows = 3;
-    area.value = settings.fallbackText;
-    area.placeholder = 'Дякую за запитання! Передаю його адміністратору — відповість найближчим часом.';
-    area.disabled = !canManage;
-
-    body.append(
-      el(
-        'p',
-        'field__hint',
-        'Короткая фраза на случай, когда подходящей записи нет. Пустое поле — бот молчит, и вопрос просто уходит человеку. Договорённость была такая: факта нет — «уточню и вернусь», но не выдумывать.'
-      ),
-      area
-    );
-
-    if (canManage) {
-      const actions = el('div', 'bot-actions');
-      actions.append(
-        button('Сохранить', {
-          variant: 'primary',
-          iconName: 'check',
-          onClick: () => save({ fallbackText: area.value }, 'Сохранено'),
-        })
-      );
-      body.append(actions);
-    }
+    more.append(inner);
+    body.append(more);
     return p;
   }
 
@@ -292,52 +271,26 @@ export function botSettingsView(ctx) {
     const body = el('div', 'stack');
     p.append(body);
 
-    body.append(
-      el(
-        'p',
-        'field__hint',
-        'На этих темах бот молчит и зовёт человека, каким бы точным ни был подбор. Основу снять нельзя — это договорённость, а не настройка.'
-      )
-    );
+    body.append(el('p', 'field__hint', 'На этих темах бот молчит и передаёт диалог человеку. Основные темы не отключаются.'));
 
-    body.append(
-      el(
-        'p',
-        'field__hint',
-        'Слово ловится с начала слова: «оплат» поймает «оплатити» и «оплачено». Короткое слово (меньше пяти букв) — только целиком, чтобы «чек» не срабатывал на «чекаю». Фраза из нескольких слов ловится и тогда, когда слова стоят врозь: «хто у вас викладач».'
-      )
-    );
+    for (const t of specs.stopTopics) body.append(stopTopicBlock(t));
 
-    for (const t of specs.stopTopics) {
-      body.append(stopTopicBlock(t));
-    }
-
+    const field = el('div', 'field');
+    field.append(el('label', 'field__label', 'Свои стоп-слова — по одному в строке'));
     const area = el('textarea', 'textarea');
     area.rows = 3;
     area.value = settings.stopExtra;
     area.placeholder = 'конкурент\nперенести оплату\nдоговір';
     area.disabled = !canManage;
-
-    body.append(el('label', 'field__label', 'Свои стоп-слова — по одному в строке'), area);
-
-    if (canManage) {
-      const actions = el('div', 'bot-actions');
-      actions.append(
-        button('Сохранить', {
-          variant: 'primary',
-          iconName: 'check',
-          onClick: () => save({ stopExtra: area.value }, 'Стоп-слова сохранены'),
-        })
-      );
-      body.append(actions);
-    }
+    // Сохраняется, когда поле теряет фокус, — как остальные поля страницы.
+    area.addEventListener('change', () => save({ stopExtra: area.value }, 'Стоп-слова сохранены'));
+    field.append(area);
+    field.append(el('div', 'field__hint', 'Слово ловится с начала: «оплат» поймает «оплатити». Сохраняется само.'));
+    body.append(field);
     return p;
   }
 
-  /**
-   * Тема со списком слов. Раскрывается, потому что цифра «30» ничего не
-   * говорит: владельцу нужно видеть, на чём именно бот замолчит.
-   */
+  /** Тема со списком слов: владельцу нужно видеть, на чём именно бот замолчит. */
   function stopTopicBlock(topic) {
     const box = el('details', 'bot-stop');
     const head = el('summary', 'bot-stop__head');
@@ -352,6 +305,29 @@ export function botSettingsView(ctx) {
   }
 
   /* --------------------------------- мелочи --------------------------------- */
+
+  /** Число, которое сохраняется само, когда поле теряет фокус. */
+  function numberField({ label, value, min, max, hint, onSave }) {
+    const f = el('div', 'field');
+    f.append(el('label', 'field__label', label));
+    const input = el('input', 'input bot-number');
+    input.type = 'number';
+    input.min = String(min);
+    input.max = String(max);
+    input.value = String(value);
+    input.disabled = !canManage;
+    input.addEventListener('change', () => {
+      const v = Number(input.value);
+      if (!Number.isFinite(v) || v < min || v > max) {
+        toast(`Нужно число от ${min} до ${max}`, 'danger');
+        input.value = String(value);
+        return;
+      }
+      onSave(v);
+    });
+    f.append(input, el('div', 'field__hint', hint));
+    return f;
+  }
 
   function toggle({ on, title, hint, onChange }) {
     const row = el('div', `target ${on ? 'target--on' : 'target--off'}`);
@@ -374,6 +350,12 @@ export function botSettingsView(ctx) {
     row.append(sw, text);
     return row;
   }
+}
+
+function humanTime(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 }
 
 function plural(n, one, few, many) {

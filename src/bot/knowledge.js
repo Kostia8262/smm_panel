@@ -27,7 +27,9 @@ const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 const SETTINGS_DEFAULTS = {
   enabled: false,
-  autoReply: true,
+  // Новый проект начинает с черновиков: сам бот отвечает только после
+  // проверки (решение владельца — неделя черновиков перед автоответом).
+  autoReply: false,
   channels: ['direct', 'messenger', 'comments'],
   fallbackText: '',
   stopExtra: '',
@@ -38,7 +40,7 @@ const SETTINGS_DEFAULTS = {
  * миграции значило бы забыть про проект, добавленный позже.
  */
 export function settings(projectId) {
-  db.prepare('INSERT OR IGNORE INTO bot_settings (project_id) VALUES (?)').run(projectId);
+  db.prepare('INSERT OR IGNORE INTO bot_settings (project_id, auto_reply) VALUES (?, ?)').run(projectId, SETTINGS_DEFAULTS.autoReply ? 1 : 0);
   const row = db.prepare('SELECT * FROM bot_settings WHERE project_id = ?').get(projectId);
   let channels;
   try {

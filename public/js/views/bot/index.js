@@ -17,8 +17,8 @@ import { repliesView } from './replies.js';
 
 const TABS = [
   { id: 'inbox', hash: '#/bot/inbox', title: 'Входящие' },
-  { id: 'answers', hash: '#/bot', title: 'Ответы' },
-  { id: 'replies', hash: '#/bot/replies', title: 'Реплики' },
+  { id: 'answers', hash: '#/bot', title: 'База ответов' },
+  { id: 'replies', hash: '#/bot/replies', title: 'Воронка' },
   { id: 'materials', hash: '#/bot/materials', title: 'Материалы' },
 ];
 

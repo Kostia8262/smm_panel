@@ -264,7 +264,21 @@ export function mountBotRoutes(app, { requireAccess, currentProjectId, can }) {
 
   /* Подписка страницы на приложение: без неё Meta не шлёт вебхук. Владелец. */
   router.get('/subscription', manage, handle(async (req, res) => {
-    res.json(await subscribe.pageSubscription(currentProjectId(req)));
+    const projectId = currentProjectId(req);
+    // Когда Meta в последний раз прислала сообщение клиента — главный признак,
+    // что подключение живое. Считаем до запроса в Meta: он может упасть.
+    const last = db
+      .prepare(
+        `SELECT MAX(m.created_at) AS at FROM bot_messages m JOIN bot_dialogs d ON d.id = m.dialog_id
+          WHERE d.project_id = ? AND m.direction = 'in'`
+      )
+      .get(projectId).at;
+    try {
+      res.json({ ...(await subscribe.pageSubscription(projectId)), lastEventAt: last || null });
+    } catch (err) {
+      if (!(err instanceof subscribe.SubscribeError)) throw err;
+      res.json({ error: err.message, lastEventAt: last || null });
+    }
   }));
 
   router.post('/subscription', manage, handle(async (req, res) => {

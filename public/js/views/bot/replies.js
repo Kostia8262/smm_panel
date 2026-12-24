@@ -1,5 +1,5 @@
 /**
- * «Реплики»: что бот пишет на каждом шаге воронки (docs/бот.md, §5b).
+ * «Воронка» (бывшие «Реплики»): что бот пишет на каждом шаге воронки (docs/бот.md, §5b).
  *
  * Первое наполнение — черновики из Figma-файла сценариев; бот берёт текст
  * только отсюда. Пометка «черновик» снимается кнопкой «Согласовано», а не
@@ -15,6 +15,9 @@ export function repliesView(ctx, { tabs } = {}) {
   const box = el('div', 'view');
   let rows = [];
   let editing = null;
+  // Вкладка открывается со свёрнутыми шагами; раскрытые помним до ухода.
+  let onlyDrafts = false;
+  const open = new Set();
 
   ctx.setTopbar({
     title: 'Бот-консультант',
@@ -42,52 +45,105 @@ export function repliesView(ctx, { tabs } = {}) {
   function render() {
     host.textContent = '';
     const drafts = rows.filter((r) => r.draft).length;
+
+    // Фильтр: на вычитке нужны только черновики, а не все 78 карточек.
+    const bar = el('div', 'chips bot-fit');
+    for (const [id, title] of [
+      [false, 'Все'],
+      [true, `Только черновики · ${drafts}`],
+    ]) {
+      const chip = el('button', 'chip', title);
+      chip.type = 'button';
+      if (onlyDrafts === id) chip.setAttribute('aria-pressed', 'true');
+      chip.addEventListener('click', () => {
+        onlyDrafts = id;
+        render();
+      });
+      bar.append(chip);
+    }
+    host.append(bar);
     if (drafts) {
-      host.append(note('warn', `Черновиков: ${drafts} из ${rows.length}`, 'Тексты на вычитке. Бот уже может ими отвечать — включение бота решает владелец в настройках. Где в Figma «уточнити у власника», бот не отвечает, а передаёт диалог человеку.'));
+      host.append(el('p', 'field__hint', 'Черновики бот уже может отправлять — включает бота владелец в настройках. Где в Figma «уточнити у власника», бот не отвечает, а передаёт диалог человеку.'));
     }
-    let group = '';
-    let p = null;
+
+    // Реплика = одна строка на каждый язык с общим ключом: показываем парой.
+    const steps = new Map();
     for (const r of rows) {
-      if (r.step !== group) {
-        group = r.step;
-        p = panel(group || 'Прочее');
-        p.append(el('div', 'stack'));
-        host.append(p);
-      }
-      p.lastChild.append(card(r));
+      const step = r.step || 'Прочее';
+      if (!steps.has(step)) steps.set(step, new Map());
+      const pairs = steps.get(step);
+      if (!pairs.has(r.key)) pairs.set(r.key, {});
+      pairs.get(r.key)[r.lang === 'ru' ? 'ru' : 'uk'] = r;
     }
+
+    let shown = 0;
+    for (const [step, pairs] of steps) {
+      const list = [...pairs.values()].filter((p) => !onlyDrafts || p.uk?.draft || p.ru?.draft);
+      if (!list.length) continue;
+      shown += list.length;
+      const stepDrafts = list.reduce((n, p) => n + (p.uk?.draft ? 1 : 0) + (p.ru?.draft ? 1 : 0), 0);
+
+      const sec = el('details', 'bot-stop');
+      if (onlyDrafts || open.has(step)) sec.open = true;
+      sec.addEventListener('toggle', () => (sec.open ? open.add(step) : open.delete(step)));
+      const head = el('summary', 'bot-stop__head');
+      head.append(el('span', 'bot-stop__title', step));
+      head.append(
+        el(
+          'span',
+          'bot-stop__count',
+          `${list.length} ${plural(list.length, 'реплика', 'реплики', 'реплик')}${stepDrafts ? ` · черновиков ${stepDrafts}` : ''}`
+        )
+      );
+      sec.append(head);
+      const inner = el('div', 'stack bot-stop__words');
+      for (const pair of list) inner.append(pairCard(pair));
+      sec.append(inner);
+      host.append(sec);
+    }
+    if (!shown) host.append(note('ok', 'Черновиков нет', 'Все реплики согласованы.'));
   }
 
-  function card(r) {
+  function pairCard(pair) {
+    const first = pair.uk || pair.ru;
     const c = el('div', 'bot-card');
     const head = el('div', 'bot-card__head');
-    head.append(el('span', 'bot-card__title', r.title));
+    head.append(el('span', 'bot-card__title', first.title));
+    c.append(head);
+    const cols = el('div', 'bot-pair');
+    for (const r of [pair.uk, pair.ru]) cols.append(r ? langCol(r) : el('div', 'field__hint', 'Перевода нет — бот ответит по-украински.'));
+    c.append(cols);
+    return c;
+  }
+
+  function langCol(r) {
+    const col = el('div', 'stack bot-pair__col');
+    const head = el('div', 'bot-card__head');
     head.append(el('span', 'tag', r.lang === 'ru' ? 'Рус' : 'Укр'));
     head.append(el('span', `tag ${r.draft ? 'tag--warn' : 'tag--ok'}`, r.draft ? 'черновик' : 'согласовано'));
     head.append(el('span', 'bot-card__src', ORIGIN[r.origin] || r.origin));
-    head.append(el('span', 'bot-card__spacer'));
-    c.append(head);
+    col.append(head);
 
     if (editing === r.id) {
       const area = el('textarea', 'textarea');
       area.rows = Math.min(10, Math.max(3, r.text.split('\n').length + 1));
       area.value = r.text;
-      c.append(area);
-      if (r.text.includes('{age}')) c.append(el('div', 'field__hint', '{age} — сюда бот подставит возраст, который назвал клиент'));
+      col.append(area);
+      if (r.text.includes('{age}')) col.append(el('div', 'field__hint', '{age} — сюда бот подставит возраст, который назвал клиент'));
       const row = el('div', 'bot-actions');
       row.append(button('Сохранить', { variant: 'primary', onClick: () => save(r, { text: area.value }) }));
       row.append(button('Отмена', { variant: 'quiet', onClick: () => { editing = null; render(); } }));
-      c.append(row);
+      col.append(row);
     } else {
-      c.append(el('div', 'bot-card__body', r.text));
+      col.append(el('div', 'bot-card__body', r.text));
       const row = el('div', 'bot-actions');
       row.append(button('Править', { variant: 'quiet', iconName: 'settings', onClick: () => { editing = r.id; render(); } }));
       row.append(r.draft
         ? button('Согласовано', { variant: 'quiet', iconName: 'check', onClick: () => save(r, { draft: false }) })
-        : button('Вернуть в черновики', { variant: 'quiet', onClick: () => save(r, { draft: true }) }));
-      c.append(row);
+        : button('В черновики', { variant: 'quiet', onClick: () => save(r, { draft: true }) }));
+      col.append(row);
     }
-    return c;
+    return col;
   }
 
   async function save(r, body) {
@@ -101,4 +157,12 @@ export function repliesView(ctx, { tabs } = {}) {
       toast(err.message, 'danger');
     }
   }
+}
+
+function plural(n, one, few, many) {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
+  return many;
 }
