@@ -17,6 +17,14 @@ import { credentialsFor } from '../projects.js';
 import { log } from '../db.js';
 
 export const PAGE_FIELDS = ['messages', 'messaging_postbacks', 'messaging_referrals'];
+/**
+ * Запасной вариант: поля Messenger Meta даёт подписать только с правом
+ * pages_messaging (сценарий Messenger). Direct Instagram это не нужно —
+ * странице достаточно быть подписанной на приложение любым полем, и `feed`
+ * требует лишь pages_manage_metadata. 24.12.2026 подписка на messages
+ * получила отказ прав именно так.
+ */
+export const FALLBACK_FIELDS = ['feed'];
 const TIMEOUT_MS = 10000;
 
 let fetchImpl = (...a) => fetch(...a);
@@ -54,8 +62,11 @@ async function call(url, { method = 'GET', token, body } = {}) {
     if (!res.ok || data.error) {
       const err = data.error || {};
       // 200 — нет права (pages_manage_metadata), 190 — токен недействителен.
+      const detail = String(err.message || '').slice(0, 200);
       if (err.code === 200 || err.code === 10 || err.code === 190) {
-        throw new SubscribeError('Токену страницы не хватает прав. Переподключите Facebook в карточке проекта («Подключить через Facebook») и повторите', 409);
+        const e = new SubscribeError(`Токену страницы не хватает прав (Meta: ${detail}). Переподключите Facebook в карточке проекта и повторите`, 409);
+        e.metaMessage = detail;
+        throw e;
       }
       throw new SubscribeError(`Meta ответила ошибкой: ${String(err.message || res.status).slice(0, 200)}`, 502);
     }
@@ -78,15 +89,33 @@ export async function pageSubscription(projectId) {
     fields: Array.isArray(a.subscribed_fields) ? a.subscribed_fields.map(String) : [],
   }));
   const fields = new Set(apps.flatMap((a) => a.fields));
-  return { pageId, apps, missing: PAGE_FIELDS.filter((f) => !fields.has(f)) };
+  // Подписка есть, если страница подписана хоть на одно наше приложение;
+  // поля Messenger без них — не беда для Direct, показываем как справку.
+  const appId = String(credentialsFor(projectId, 'facebook').appId || '');
+  const ours = apps.filter((a) => !appId || a.id === appId);
+  return { pageId, apps, subscribed: ours.length > 0, missing: PAGE_FIELDS.filter((f) => !fields.has(f)) };
 }
 
 /** Подписать страницу на приложение токеном страницы. */
 export async function subscribePage(projectId) {
   const { pageId, token } = pageCreds(projectId);
-  const body = new URLSearchParams({ subscribed_fields: PAGE_FIELDS.join(',') }).toString();
-  const data = await call(`${GRAPH_API}/${pageId}/subscribed_apps`, { method: 'POST', token, body });
+  const post = (fields) =>
+    call(`${GRAPH_API}/${pageId}/subscribed_apps`, {
+      method: 'POST',
+      token,
+      body: new URLSearchParams({ subscribed_fields: fields.join(',') }).toString(),
+    });
+  let fields = PAGE_FIELDS;
+  let data;
+  try {
+    data = await post(fields);
+  } catch (e) {
+    if (!(e instanceof SubscribeError) || e.status !== 409) throw e;
+    log('warn', `бот: поля Messenger не подписались (${e.metaMessage || 'нет прав'}) — подписываю страницу полем feed`);
+    fields = FALLBACK_FIELDS;
+    data = await post(fields);
+  }
   if (data.success !== true) throw new SubscribeError('Meta не подтвердила подписку', 502);
-  log('info', `бот: страница проекта #${projectId} подписана на события (${PAGE_FIELDS.join(', ')})`);
+  log('info', `бот: страница проекта #${projectId} подписана на события (${fields.join(', ')})`);
   return pageSubscription(projectId);
 }

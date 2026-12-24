@@ -80,6 +80,26 @@ test('нет права pages_manage_metadata — просим переподк�
   await assert.rejects(sub.subscribePage(projectId), (e) => e instanceof sub.SubscribeError && e.status === 409 && /Переподключите Facebook/.test(e.message));
 });
 
+test('поля Messenger без pages_messaging — подписка полем feed, Direct считается подписанным', async () => {
+  let fieldsOnPage = [];
+  const calls = fakeMeta((url, opts) => {
+    if (opts.method === 'POST') {
+      const f = new URLSearchParams(opts.body).get('subscribed_fields');
+      if (f.includes('messages')) return { status: 403, json: { error: { code: 200, message: 'needs pages_messaging' } } };
+      fieldsOnPage = f.split(',');
+      return { json: { success: true } };
+    }
+    return { json: { data: fieldsOnPage.length ? [{ id: '9', name: 'MyComputer SMM', subscribed_fields: fieldsOnPage }] : [] } };
+  });
+  const s = await sub.subscribePage(projectId);
+  assert.equal(calls.filter((c) => c.opts.method === 'POST').length, 2);
+  assert.deepEqual(fieldsOnPage, sub.FALLBACK_FIELDS);
+  assert.equal(s.subscribed, true);
+  const logs = db.prepare('SELECT message FROM publish_log').all().map((r) => r.message).join('\n');
+  assert.match(logs, /needs pages_messaging/);
+  assert.match(logs, /подписана на события \(feed\)/);
+});
+
 test('Meta не ответила — понятная ошибка, а не падение', async () => {
   sub.setFetch(async () => {
     throw new Error('network down');

@@ -180,8 +180,8 @@ export function botSettingsView(ctx) {
       },
     });
     const show = (s) => {
-      if (!s.apps.length) status.textContent = 'Страница не подписана ни на одно приложение — сообщения из Direct и Messenger не приходят.';
-      else if (s.missing.length) status.textContent = `Подписана (${s.apps.map((a) => a.name).join(', ')}), но не хватает полей: ${s.missing.join(', ')}.`;
+      if (!s.subscribed) status.textContent = 'Страница не подписана на приложение — сообщения из Direct и Messenger не приходят.';
+      else if (s.missing.length) status.textContent = `Подписана: ${s.apps.map((a) => a.name).join(', ')} — Direct Instagram идёт. Для Messenger не хватает полей ${s.missing.join(', ')} (нужен сценарий Messenger в кабинете).`;
       else status.textContent = `Подписана: ${s.apps.map((a) => a.name).join(', ')} — события идут.`;
     };
     api.botSubscription().then(show, (e) => (status.textContent = e.message));
