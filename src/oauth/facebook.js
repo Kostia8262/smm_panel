@@ -43,9 +43,11 @@ export const FACEBOOK_SCOPES = [
   'instagram_manage_comments',
   'instagram_manage_insights',
   'instagram_manage_messages',
-  // Бот: подписка страницы на вебхук и ответы в Messenger (24.12.2026).
+  // Бот: подписка страницы на вебхук (24.12.2026). Право включается в кабинете
+  // приложения: «Управление всем на вашей Странице» → «Разрешения и функции».
+  // pages_messaging (Messenger) — только вместе со сценарием Messenger в
+  // кабинете, иначе Facebook отвечает «Invalid Scopes» на всё окно входа.
   'pages_manage_metadata',
-  'pages_messaging',
 ];
 
 /** Без этих прав панель не публикует и не снимает посты. */

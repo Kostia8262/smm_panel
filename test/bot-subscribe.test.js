@@ -39,9 +39,9 @@ function fakeMeta(handler) {
   return calls;
 }
 
-test('права входа через Facebook включают подписку страницы и Messenger', () => {
+test('права входа через Facebook включают подписку страницы, без Messenger', () => {
   assert.ok(fb.FACEBOOK_SCOPES.includes('pages_manage_metadata'));
-  assert.ok(fb.FACEBOOK_SCOPES.includes('pages_messaging'));
+  assert.ok(!fb.FACEBOOK_SCOPES.includes('pages_messaging'));
 });
 
 test('статус: страница без подписок — все поля в missing, токен не в адресе', async () => {
