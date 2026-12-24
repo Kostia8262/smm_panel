@@ -113,3 +113,15 @@ test('проект без страницы Facebook — подсказка по�
   assert.equal(calls.length, 0);
   sub.setFetch(null);
 });
+
+test('проверка «Спросите как клиент»: ответ воронки виден и при выключенном боте', async () => {
+  const dialogs = await import('../src/bot/dialogs.js');
+  const r = dialogs.previewReply(projectId, 'Добрый день, сколько стоят курсы? сыну 8 лет', 'direct');
+  assert.equal(typeof r, 'object');
+  // Реплики воронки на чистой базе есть — ответ про возраст 8, и ничего не записано.
+  assert.ok(r.text || r.handoff, 'бот либо отвечает, либо передаёт человеку');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM bot_dialogs').get().n, 0);
+  const stop = dialogs.previewReply(projectId, 'хочу вернуть деньги', 'direct');
+  assert.equal(stop.text, null);
+  assert.match(stop.handoff, /стоп-тема/);
+});

@@ -339,6 +339,27 @@ function pendingCustomerMedia(dialogId) {
   return [...types];
 }
 
+/**
+ * Что бот ответил бы на первое сообщение нового диалога — для проверки
+ * «Спросите как клиент». Та же воронка, что в настоящей переписке, но
+ * без записи в базу и без отправки; включён ли бот — не важно.
+ */
+export function previewReply(projectId, text, channel = 'direct') {
+  const cfg = knowledge.settings(projectId);
+  const dialog = { id: 0, project_id: projectId, channel, step: 'start', lang: null, tags: '', reminders_sent: 0, reprompted: 0, child_age: null };
+  const r = chooseReply({
+    dialog,
+    kind: 'reply',
+    text,
+    media: [],
+    entries: knowledge.liveEntries(projectId),
+    settings: { ...cfg, enabled: true, autoReply: true },
+    channel,
+    say: sayFor(projectId),
+  });
+  return { text: r.text || null, handoff: r.handoff || null, draft: r.draftText || null, why: r.why || null, lead: Boolean(r.lead) };
+}
+
 function sayFor(projectId) {
   return (key, vars = {}) => replies.text(projectId, key, vars.lang || 'uk', vars);
 }

@@ -159,6 +159,9 @@ export function mountBotRoutes(app, { requireAccess, currentProjectId, can }) {
     // Ответа нет или он неуверенный — показываем, в каких материалах искать:
     // из них делается ответ одной кнопкой.
     result.materials = result.decision === 'answer' ? [] : materials.relevant(projectId, text);
+    // Настоящий ответ бота — по воронке, как в переписке; показывается и
+    // при выключенном боте, с пометкой, что ничего не ушло.
+    result.botReply = dialogs.previewReply(projectId, text, channel);
     res.json(result);
   }));
 

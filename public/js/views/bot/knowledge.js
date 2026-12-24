@@ -167,17 +167,36 @@ export function knowledgeView(ctx, { tabs } = {}) {
 
   function renderTry(hostNode, res) {
     hostNode.textContent = '';
-    const look = DECISION_LOOK[res.decision] || DECISION_LOOK.handoff;
+    // Значок — по настоящему ответу воронки: база ответов может не найти
+    // запись, а реплика воронки (возраст → цена) ответит.
+    const funnelAnswers = Boolean(res.botReply?.text);
+    const look = funnelAnswers ? DECISION_LOOK.answer : DECISION_LOOK[res.decision] || DECISION_LOOK.handoff;
 
     const head = el('div', 'bot-verdict');
     head.append(el('span', `tag ${look.tag}`, look.title));
-    if (res.entry) head.append(el('span', 'bot-verdict__score', `счёт ${res.score} · ${res.why}`));
+    if (funnelAnswers && !res.entry) head.append(el('span', 'bot-verdict__score', `воронка · ${res.botReply.why || 'реплика'}`));
+    else if (res.entry) head.append(el('span', 'bot-verdict__score', `счёт ${res.score} · ${res.why}`));
     else if (res.stop) head.append(el('span', 'bot-verdict__score', `${res.why} · сработало слово «${res.stop.trigger}»`));
     else head.append(el('span', 'bot-verdict__score', res.why));
     if (res.lang) head.append(el('span', 'tag', res.lang === 'uk' ? 'Вопрос украинский' : 'Вопрос русский'));
     hostNode.append(head);
 
-    if (res.willSend) {
+    // Ответ по воронке — тот, что бот пришлёт в настоящей переписке. Пока бот
+    // выключен или в черновиках, текст всё равно видно: так его и проверяют.
+    const reply = res.botReply;
+    if (reply?.text) {
+      const live = res.settings.enabled && res.settings.autoReply;
+      hostNode.append(el('div', 'bot-sent__label', live ? 'Уйдёт клиенту:' : 'Бот ответил бы так:'));
+      hostNode.append(el('div', 'bot-sent', reply.text));
+      if (!res.settings.enabled) hostNode.append(el('p', 'field__hint field__hint--warn', 'Бот выключен — это только проверка, клиенту ничего не ушло.'));
+      else if (!res.settings.autoReply) hostNode.append(el('p', 'field__hint field__hint--warn', 'Режим черновиков: этот текст ляжет человеку черновиком, сам не уйдёт.'));
+    } else if (reply?.handoff) {
+      hostNode.append(el('p', 'field__hint field__hint--warn', `Бот промолчит и передаст диалог человеку: ${reply.handoff}.`));
+      if (reply.draft) {
+        hostNode.append(el('div', 'bot-sent__label', 'Человеку ляжет черновик:'));
+        hostNode.append(el('div', 'bot-sent', reply.draft));
+      }
+    } else if (res.willSend) {
       hostNode.append(el('div', 'bot-sent__label', 'Уйдёт клиенту:'));
       hostNode.append(el('div', 'bot-sent', res.willSend));
     } else {
@@ -211,7 +230,7 @@ export function knowledgeView(ctx, { tabs } = {}) {
     } else if (res.decision !== 'stop') {
       hostNode.append(
         button('Завести ответ на этот вопрос', {
-          variant: 'primary',
+          variant: funnelAnswers ? 'quiet' : 'primary',
           iconName: 'plus',
           onClick: () => {
             editing = 'new';
