@@ -155,6 +155,12 @@ export function projectsView(ctx) {
     }
     box.append(list, confirmWrap);
 
+    // Подходящую страницу отмечаем сами: нынешнюю проекта, а если подходит
+    // единственная — её. 24.12.2026 точку в кружке не ставили, «Применить»
+    // оставалась серой, и шесть входов подряд не сохранили новый токен.
+    const usable = data.pages.filter((p) => p.ok);
+    const preferred = usable.find((p) => p.isCurrent) || (usable.length === 1 ? usable[0] : null);
+
     const foot = el('div', 'target__meta');
     foot.style.justifyContent = 'flex-start';
     const apply = button('Применить', {
@@ -189,6 +195,14 @@ export function projectsView(ctx) {
     });
     foot.append(apply, cancel);
     box.append(foot);
+    if (preferred) {
+      const idx = data.pages.indexOf(preferred);
+      const radio = list.querySelectorAll('input[type=radio]')[idx];
+      if (radio) {
+        radio.checked = true;
+        radio.dispatchEvent(new Event('change'));
+      }
+    }
     root.prepend(box);
     // 24.12.2026 окно выбора стояло над плитками, а владелец смотрел на
     // карточку ниже: пять входов подряд закончились без «Применить», а старый
