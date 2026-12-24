@@ -1579,6 +1579,15 @@ const MIGRATIONS = [
       ALTER TABLE bot_dialogs ADD COLUMN capi_at TEXT;
     `,
   },
+  {
+    // 24.12.2026: ключ админки можно ограничить школами — магазину TABUN нужен
+    // ключ, который видит только свой проект. JSON-список slug; NULL — все
+    // проекты, как было: ключи академии продолжают работать без изменений.
+    name: '039-crm-access-key-projects',
+    sql: `
+      ALTER TABLE crm_access_keys ADD COLUMN projects TEXT;
+    `,
+  },
 ];
 
 function migrate() {

@@ -18,7 +18,7 @@ export function settingsView(ctx) {
   root.append(tokenPanel(), approvalPanel(ctx));
   // Расписание и доступ к заявкам — устройство проекта, а не личный доступ:
   // их правит владелец.
-  if (ctx.state.user.role === 'owner') root.append(schedulePanel(), leadsPanel(), crmAccessPanel(), ingestPanel());
+  if (ctx.state.user.role === 'owner') root.append(schedulePanel(), leadsPanel(), crmAccessPanel(ctx.state.projects), ingestPanel());
   return root;
 
   /* --------------------------- свой токен --------------------------- */

@@ -6,7 +6,8 @@
  *   — список контактов фильтрует по адресу, состоянию, происхождению и базе,
  *     отдаёт сайт и письма рассылок, но не имена;
  *   — статусы пачкой: неизвестный адрес — null, больше 200 — 400;
- *   — ключи выпускает и отзывает только владелец.
+ *   — ключи выпускает и отзывает только владелец;
+ *   — ключ с областью видит только свои проекты, чужой — 403.
  */
 
 import { test, before, after } from 'node:test';
@@ -218,4 +219,37 @@ test('рассылки для админки: без черновиков, ме�
 
   assert.equal((await call(`/api/integration/crm/campaigns/${draft}?project=education`, { key })).status, 404);
   assert.equal((await call(`/api/integration/crm/campaigns/${campaign}?project=school`, { key })).status, 404, 'чужая школа');
+});
+
+test('ключ с областью: видит только свой проект, чужой — 403, список проектов урезан; ключ без области — как раньше', async () => {
+  resetAll();
+  const scoped = await call('/api/settings/crm-access', { method: 'POST', body: { name: 'Админка магазина', projects: ['school'] } });
+  assert.equal(scoped.status, 200);
+  assert.deepEqual(scoped.body.item.projects, ['school']);
+  const key = scoped.body.key;
+
+  const projects = await call('/api/integration/crm/projects', { key });
+  assert.deepEqual(projects.body.projects.map((p) => p.slug), ['school']);
+
+  assert.equal((await call('/api/integration/crm/summary?project=school', { key })).status, 200);
+  assert.equal((await call('/api/integration/crm/contacts?project=school', { key })).status, 200);
+  assert.equal((await call('/api/integration/crm/campaigns?project=school', { key })).status, 200);
+  for (const path of ['summary', 'contacts', 'campaigns', 'campaigns/1']) {
+    assert.equal((await call(`/api/integration/crm/${path}?project=education`, { key })).status, 403, path);
+  }
+  assert.equal((await call('/api/integration/crm/summary?project=nope', { key })).status, 403, 'несуществующий slug — тоже 403, без подсказки');
+  const st = await call('/api/integration/crm/contacts/status', { key, method: 'POST', body: { project: 'education', emails: ['ivan@example.com'] } });
+  assert.equal(st.status, 403);
+  assert.equal(JSON.stringify(st.body).includes('ivan'), false);
+
+  // Ключ без области видит всё, как до 24.12.2026.
+  const open = access.issueKey('Админка академии');
+  assert.equal(open.item.projects, null);
+  assert.ok((await call('/api/integration/crm/projects', { key: open.key })).body.projects.length > 1);
+  assert.equal((await call('/api/integration/crm/summary?project=education', { key: open.key })).status, 200);
+  assert.equal(access.issueKey('Пустой выбор', null, { projects: [] }).item.projects, null, 'пустой список — все проекты');
+
+  assert.equal((await call('/api/settings/crm-access', { method: 'POST', body: { projects: ['nope'] } })).status, 400, 'неизвестный проект не выпускается');
+  const listed = access.listKeys().find((k) => k.name === 'Админка магазина');
+  assert.deepEqual(listed.projects, ['school']);
 });

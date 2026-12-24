@@ -12,7 +12,8 @@ import { el, button, panel, note, toast } from '../ui.js';
 const when = (iso) =>
   iso ? new Date(iso).toLocaleString('ru-RU', { timeZone: 'Europe/Kyiv', dateStyle: 'short', timeStyle: 'short' }) : '';
 
-export function crmAccessPanel() {
+/** @param {Array<{slug: string, title: string}>} projects проекты панели — для выбора области ключа */
+export function crmAccessPanel(projects = []) {
   const p = panel('Доступ админки школы');
   const body = el('div', 'stack');
   p.append(body);
@@ -26,6 +27,12 @@ export function crmAccessPanel() {
       body.textContent = '';
       body.append(note('danger', 'Не прочиталось', err.message));
     }
+  }
+
+  function scopeLabel(slugs) {
+    if (!slugs) return 'все проекты';
+    if (!slugs.length) return 'ни одного проекта';
+    return slugs.map((slug) => projects.find((pr) => pr.slug === slug)?.title || slug).join(', ');
   }
 
   function render(keys, fresh) {
@@ -65,6 +72,7 @@ export function crmAccessPanel() {
       const item = el('div', `mail-member${k.revokedAt ? ' mail-member--removed' : ''}`);
       item.append(
         el('span', 'mail-name', `${k.name} · …${k.tail}`),
+        el('span', 'tag', scopeLabel(k.projects)),
         el('span', 'dim small', `выпущен ${when(k.createdAt)}${k.createdBy ? `, ${k.createdBy}` : ''}`),
         el('span', 'dim small', k.lastUsedAt ? `последний раз ${when(k.lastUsedAt)}` : 'ещё не использовался')
       );
@@ -91,15 +99,31 @@ export function crmAccessPanel() {
     }
     if (keys.length) body.append(list);
 
+    // Область ключа: «все проекты» — как у админки академии; магазину — только свой.
+    const scope = el('select', 'select');
+    scope.style.width = 'auto';
+    scope.setAttribute('aria-label', 'Какой проект видит ключ');
+    const all = el('option', null, 'все проекты');
+    all.value = '';
+    scope.append(all);
+    for (const pr of projects) {
+      const opt = el('option', null, `только ${pr.title}`);
+      opt.value = pr.slug;
+      scope.append(opt);
+    }
+
     const row = el('div', 'target__meta');
     row.style.justifyContent = 'flex-start';
     row.append(
+      scope,
       button('Выпустить ключ', {
         variant: keys.some((k) => !k.revokedAt) ? 'quiet' : 'primary',
         iconName: 'plus',
         onClick: async () => {
           try {
-            const out = await api.issueCrmAccessKey({ name: 'Админка школы' });
+            const slug = scope.value;
+            const title = projects.find((pr) => pr.slug === slug)?.title;
+            const out = await api.issueCrmAccessKey({ name: title ? `Админка ${title}` : 'Админка школы', projects: slug ? [slug] : null });
             load(out.key);
           } catch (err) {
             toast(err.message, 'danger');

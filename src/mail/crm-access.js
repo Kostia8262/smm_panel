@@ -8,6 +8,8 @@
  *   — ключ показывается один раз, в базе sha256 и хвост для узнавания;
  *   — отзыв вместо удаления, видно последнее использование;
  *   — 401 — ключа нет или он чужой, 403 — отозван;
+ *   — ключ можно ограничить проектами (24.12.2026, магазин TABUN): `projects`
+ *     отдаёт только их, любой другой `project` — 403. Без ограничения — все;
  *   — наружу уходят адрес, состояние, базы, происхождение, даты писем.
  *     Имён, телефонов, текстов писем и ссылок отписки здесь нет.
  *
@@ -44,11 +46,47 @@ const sha256 = (value) => createHash('sha256').update(String(value)).digest('hex
 
 /* --------------------------------- ключи --------------------------------- */
 
+/** Школы ключа: null — все проекты (ключи до 24.12.2026 и выпущенные без выбора). */
+function parseScope(raw) {
+  if (raw == null || raw === '') return null;
+  try {
+    const list = JSON.parse(raw);
+    return Array.isArray(list) && list.length ? list.map(String) : null;
+  } catch {
+    // Испорченная запись не должна открывать все школы: пустой список — ни одной.
+    return [];
+  }
+}
+
+/** Проверка выбора владельца: только существующие slug, без повторов; пусто — все. */
+function cleanScope(projects) {
+  if (projects == null || projects === '') return null;
+  const wanted = Array.isArray(projects) ? projects : [projects];
+  const out = [];
+  for (const raw of wanted) {
+    const slug = String(raw || '').trim();
+    if (!slug || out.includes(slug)) continue;
+    if (!getProjectBySlug(slug)) {
+      const err = new Error(`Неизвестный проект: ${slug}`);
+      err.status = 400;
+      throw err;
+    }
+    out.push(slug);
+  }
+  return out.length ? out : null;
+}
+
+/** Видит ли ключ школу. scope null — все. */
+export function scopeAllows(scope, slug) {
+  return !scope || scope.includes(String(slug));
+}
+
 function keyFromRow(r) {
   return {
     id: r.id,
     name: r.name,
     tail: r.tail,
+    projects: parseScope(r.projects),
     createdAt: r.created_at,
     createdBy: r.created_by_name || null,
     revokedAt: r.revoked_at || null,
@@ -67,13 +105,14 @@ export function listKeys() {
 }
 
 /** @returns {{key: string, item: object}} открытый ключ — только в этом ответе */
-export function issueKey(name, staffId = null) {
+export function issueKey(name, staffId = null, { projects = null } = {}) {
   const clean = String(name || '').trim().slice(0, 80) || 'Админка школы';
+  const scope = cleanScope(projects);
   const key = `${KEY_PREFIX}${randomBytes(24).toString('base64url')}`;
   const info = db
-    .prepare('INSERT INTO crm_access_keys (name, key_hash, tail, created_by) VALUES (?, ?, ?, ?)')
-    .run(clean, sha256(key), key.slice(-4), staffId);
-  log('warn', `доступ админки школы: выпущен ключ «${clean}» (…${key.slice(-4)})`);
+    .prepare('INSERT INTO crm_access_keys (name, key_hash, tail, created_by, projects) VALUES (?, ?, ?, ?, ?)')
+    .run(clean, sha256(key), key.slice(-4), staffId, scope ? JSON.stringify(scope) : null);
+  log('warn', `доступ админки школы: выпущен ключ «${clean}» (…${key.slice(-4)}), ${scope ? `проекты: ${scope.join(', ')}` : 'все проекты'}`);
   const row = db.prepare('SELECT * FROM crm_access_keys WHERE id = ?').get(Number(info.lastInsertRowid));
   return { key, item: keyFromRow(row) };
 }
@@ -88,18 +127,18 @@ export function revokeKey(id) {
   return keyFromRow(db.prepare('SELECT * FROM crm_access_keys WHERE id = ?').get(row.id));
 }
 
-/** @returns {{status: 200|401|403, id?: number}} */
+/** @returns {{status: 200|401|403, id?: number, projects?: string[]|null}} projects null — все школы */
 export function authenticate(raw, { ip = '', now = Date.now() } = {}) {
   const key = String(raw || '').trim();
   if (!key) return { status: 401 };
-  const row = db.prepare('SELECT id, revoked_at, last_used_at FROM crm_access_keys WHERE key_hash = ?').get(sha256(key));
+  const row = db.prepare('SELECT id, revoked_at, last_used_at, projects FROM crm_access_keys WHERE key_hash = ?').get(sha256(key));
   if (!row) return { status: 401 };
   if (row.revoked_at) return { status: 403 };
   // Отметка использования — не чаще раза в минуту: админка ходит пачками.
   if (!row.last_used_at || now - Date.parse(row.last_used_at) > USE_TOUCH_MS) {
     db.prepare('UPDATE crm_access_keys SET last_used_at = ?, last_ip = ? WHERE id = ?').run(iso(now), String(ip).slice(0, 64), row.id);
   }
-  return { status: 200, id: row.id };
+  return { status: 200, id: row.id, projects: parseScope(row.projects) };
 }
 
 /* ------------------------------- происхождение ------------------------------ */
@@ -129,8 +168,8 @@ function sourceSql({ form, feed }) {
 
 /* --------------------------------- ответы --------------------------------- */
 
-export function projectsPayload() {
-  return { projects: listProjects().map((p) => ({ slug: p.slug, title: p.title })) };
+export function projectsPayload(scope = null) {
+  return { projects: listProjects().filter((p) => scopeAllows(scope, p.slug)).map((p) => ({ slug: p.slug, title: p.title })) };
 }
 
 export function summary(project, now = Date.now()) {
@@ -354,11 +393,15 @@ export function mountCrmAccess(app, { requireAccess }) {
     if (auth.status === 401) return res.status(401).json({ error: 'Ключ не узнан' });
     if (auth.status === 403) return res.status(403).json({ error: 'Ключ отозван' });
     clearAttempts(bucket);
+    res.locals.crmScope = auth.projects ?? null;
     next();
   });
 
   const withProject = (fn) => (req, res) => {
     const slug = String(req.query.project || req.body?.project || '');
+    // Чужая школа для ключа с ограничением — 403 до поиска проекта: так ключ
+    // магазина не узнаёт даже, какие slug в панели существуют.
+    if (slug && !scopeAllows(res.locals.crmScope, slug)) return res.status(403).json({ error: 'Ключ не даёт доступа к этому проекту' });
     const project = slug ? getProjectBySlug(slug) : null;
     if (!project) return res.status(400).json({ error: 'Неизвестный project' });
     try {
@@ -370,7 +413,7 @@ export function mountCrmAccess(app, { requireAccess }) {
     }
   };
 
-  api.get('/projects', (_req, res) => res.json(projectsPayload()));
+  api.get('/projects', (_req, res) => res.json(projectsPayload(res.locals.crmScope)));
   api.get('/summary', withProject((project) => summary(project)));
   api.get('/contacts', withProject((project, req) => contacts(project, req.query)));
   api.get('/campaigns', withProject((project, req) => campaignList(project, req.query)));
@@ -403,7 +446,14 @@ export function mountCrmAccess(app, { requireAccess }) {
   /* ---- управление ключами: только владелец ---- */
   const owner = [requireAccess('platforms'), (req, res, next) => (req.user?.role === 'owner' ? next() : res.status(403).json({ error: 'Только владелец' }))];
   app.get('/api/settings/crm-access', ...owner, (_req, res) => res.json({ keys: listKeys() }));
-  app.post('/api/settings/crm-access', ...owner, (req, res) => res.json(issueKey(req.body?.name, req.user.id)));
+  app.post('/api/settings/crm-access', ...owner, (req, res) => {
+    try {
+      res.json(issueKey(req.body?.name, req.user.id, { projects: req.body?.projects }));
+    } catch (err) {
+      if (err.status === 400) return res.status(400).json({ error: err.message });
+      throw err;
+    }
+  });
   app.post('/api/settings/crm-access/:id/revoke', ...owner, (req, res) => {
     const item = revokeKey(req.params.id);
     if (!item) return res.status(404).json({ error: 'Ключ не найден' });
