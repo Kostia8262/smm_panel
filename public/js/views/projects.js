@@ -190,6 +190,12 @@ export function projectsView(ctx) {
     foot.append(apply, cancel);
     box.append(foot);
     root.prepend(box);
+    // 24.12.2026 окно выбора стояло над плитками, а владелец смотрел на
+    // карточку ниже: пять входов подряд закончились без «Применить», а старый
+    // токен Meta тем временем отозвала. Показываем окно сразу и заметно.
+    box.classList.add('fb-pick--attention');
+    box.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    toast('Выберите страницу вверху экрана и нажмите «Применить» — без этого новый доступ не сохранится', 'warn');
   }
 
   async function load() {
